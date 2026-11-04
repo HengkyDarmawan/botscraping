@@ -85,7 +85,12 @@ def urai_kueri(teks, lex=None, bukti_min=2) -> dict:
     return {
         "teks": teks,
         "token": token,
-        "token_inti": [t for t in token if lex.kelas(t) != "promo"],
+        # Hanya promo BENIH yang dibuang dari kueri. Promo yang DIPELAJARI berasal
+        # dari korpus hasil panen bertarget, bukan katalog utuh: setelah beberapa
+        # kali memanen "rtx", 36% judul memuat `rtx` → ia dipelajari sebagai promo
+        # → kueri "rtx" kehilangan satu-satunya tokennya dan setiap run jadi 0
+        # (3–4 Nov). Kata yang sengaja diketik user tidak pernah bumbu.
+        "token_inti": [t for t in token if t not in LX._PROMO_BENIH],
         "keluarga": keluarga,
         "prefiks_model": prefiks,
         "irisan_tegas": bool(langsung or prefiks
@@ -127,7 +132,12 @@ def spek_bentrok(kueri_token, produk_token) -> bool:
 
 
 def _bobot_token(t, lex):
-    return BOBOT.get(lex.kelas(t), 1.0) * lex.idf(t)
+    k = lex.kelas(t)
+    # Promo dipelajari (bukan benih) tetap berbobot: lihat catatan di urai_kueri.
+    # Bobot 0 di sini membuat total skor 0 dan semua produk ditolak.
+    if k == "promo" and t not in LX._PROMO_BENIH:
+        k = "umum"
+    return BOBOT.get(k, 1.0) * lex.idf(t)
 
 
 def skor(kueri_token, produk_token, lex=None, fam_produk=None,
@@ -310,8 +320,18 @@ def _label_varian(baris_list, lex):
             elif lex.kelas(t) == "merek":
                 merek[t] += 1
     bagian = []
-    if merek:
-        bagian.append(merek.most_common(1)[0][0].title())
+    # Merek hanya masuk label bila SEMUA baris bermerek itu. Grup "RTX 3050"
+    # berisi Palit, Zotac, dan Inno3D; melabelinya "Inno3D rtx 3050" membuat
+    # user mengira yang dibandingkan cuma Inno3D.
+    merek_baris = Counter()
+    for b in baris_list:
+        for t in set(b.get("_token", [])):
+            if lex.kelas(t) == "merek":
+                merek_baris[t] += 1
+    if merek_baris:
+        teratas, n = merek_baris.most_common(1)[0]
+        if n == len(baris_list):
+            bagian.append(teratas.title())
     if seri:
         bagian.append(seri.most_common(1)[0][0])
     # Nama lini produk (NYTRIX / LUMINEX / BLAZEVIEW) — tanpa ini tiga pendingin
@@ -332,6 +352,13 @@ def _label_varian(baris_list, lex):
             bagian.append(pilih.upper())
     if model:
         bagian.append(model.most_common(1)[0][0].upper())
+    elif len(baris_list) == 1:
+        # Tanpa kode model, label rakitan cuma menyisakan "ddr5" atau "Team ddr5"
+        # — sepuluh produk berbeda tampil dengan nama yang sama di matriks.
+        # Untuk grup tunggal, judulnya sendiri jauh lebih jelas.
+        nama = re.sub(r"\s+", " ", baris_list[0].get("nama_produk") or "").strip()
+        if nama:
+            return nama[:60]
     if bagian:
         label = " ".join(bagian)
         # Beberapa kode model dari keluarga berbeda dalam satu judul = bundling

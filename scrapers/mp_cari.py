@@ -223,11 +223,16 @@ def _simpan(rows, store, run_id=None):
     baru = 0
     for r in rows:
         try:
-            if db.mp_upsert_product(r, store_id=store.get("id"),
-                                    is_own=store.get("is_own")) == "insert":
-                baru += 1
+            aksi = db.mp_upsert_product(r, store_id=store.get("id"),
+                                        is_own=store.get("is_own"))
+            baru += (aksi == "insert")
+            if aksi == "lewat":
+                continue
+            # Kartu halaman toko = jalur 'etalase', terpisah dari harga API:
+            # keduanya sempat selisih Rp25.000 dan tercatat sebagai perubahan.
             db.mp_snapshot_price(r.get("product_key"), r.get("harga"),
-                                 r.get("terjual"), r.get("stok"), run_id=run_id)
+                                 r.get("terjual"), r.get("stok"), run_id=run_id,
+                                 jalur=db.jalur_dari_sumber(r.get("sumber")))
         except Exception:
             continue
     return baru

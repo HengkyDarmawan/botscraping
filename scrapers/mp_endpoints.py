@@ -80,19 +80,27 @@ DEFAULT = {
 # semua yang ada di file ini. Kalau gagal, tier DOM Tokopedia masih bagus karena
 # punya data-testid yang stabil — kerugiannya kecil.
 GQL = {
+    # Dicontek dari request yang dikirim halaman toko Tokopedia sendiri (probe
+    # 3 November, toko enterkomputer). Bentuk lama — field `sold`/`rating` di
+    # tingkat atas dan tanpa `source`/`usecase` — kini dijawab "Invalid request
+    # schema received", sehingga lapis API selalu jatuh ke DOM.
     "ShopProducts": """
-query ShopProducts($sid: String!, $page: Int, $perPage: Int, $keyword: String, $sort: Int) {
-  GetShopProduct(shopID: $sid, filter: {page: $page, perPage: $perPage,
-                                        fkeyword: $keyword, sort: $sort}) {
+query ShopProducts($sid: String!, $source: String, $page: Int, $perPage: Int,
+                   $keyword: String, $etalaseId: String, $sort: Int,
+                   $usecase: String) {
+  GetShopProduct(shopID: $sid, source: $source, filter: {page: $page,
+                 perPage: $perPage, fkeyword: $keyword, fmenu: $etalaseId,
+                 sort: $sort, usecase: $usecase}) {
     status
     errors
     links { prev next }
     data {
-      name product_url product_id price { text_idr }
+      name product_url product_id
+      price { text_idr }
       primary_image { original thumbnail }
-      stats { countView countReview countTalk }
-      badge { title image_url }
-      rating sold
+      campaign { discounted_percentage original_price_fmt }
+      label_groups { position title type }
+      stats { reviewCount rating averageRating }
     }
   }
 }""",

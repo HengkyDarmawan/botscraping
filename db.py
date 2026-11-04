@@ -435,6 +435,17 @@ def get_conn():
             _pastikan_kolom(conn, "dilewati", {"mode": "TEXT DEFAULT ''"})
             if nama == "webdev":
                 conn.executescript(SCHEMA_MP)
+                # Varian (8GB/16GB) dipanen sebagai baris sendiri; `parent_key`
+                # menunjuk listing induknya supaya keduanya bisa dihubungkan.
+                _pastikan_kolom(conn, "mp_products", {"varian_toko": "TEXT",
+                                                      "parent_key": "TEXT",
+                                                      "url_kunci": "TEXT"})
+                conn.execute("CREATE INDEX IF NOT EXISTS idx_mp_prod_url "
+                             "ON mp_products(store_id, url_kunci)")
+                # Jalur baca harga: 'utama' (API / pencarian toko) atau 'etalase'
+                # (halaman etalase & tab produk). Lihat mp_snapshot_price.
+                _pastikan_kolom(conn, "mp_price_history",
+                                {"jalur": "TEXT DEFAULT 'utama'"})
             else:
                 _pastikan_kolom(conn, "businesses", KOLOM_KOMPONEN)
                 conn.executescript(SCHEMA_KOMPONEN)
@@ -1928,13 +1939,69 @@ def mp_store_status(store_id, ok=True, error=""):
         conn.commit()
 
 
+def mp_store_reset_resolve(store_id):
+    """Lupakan shop_id, galat, dan etalase toko — dipakai saat URL toko diedit.
+
+    `mp_store_upsert` sengaja tidak menimpa nilai lama dengan None, jadi shop_id
+    toko lama akan terus dipakai untuk URL yang baru tanpa fungsi ini.
+    """
+    with _lock:
+        conn = get_conn()
+        conn.execute("UPDATE mp_stores SET shop_id = NULL, last_error = '' "
+                     "WHERE id = ?", (store_id,))
+        conn.execute("DELETE FROM mp_etalase WHERE store_id = ?", (store_id,))
+        conn.commit()
+
+
 # ── Produk & riwayat ──
 
+def mp_url_kunci(url):
+    """URL produk kanonik: tanpa skema, www, query, fragmen, '/' di akhir.
+
+    Inilah identitas produk lintas jalur panen. Produk yang sama dipanen lewat
+    DOM bernama 'tkp:<username>:<hash>' dan lewat API 'tkp:<shop_id>:<id>';
+    URL-nya sama, kuncinya tidak.
+    """
+    u = str(url or "").strip().lower()
+    if not u:
+        return ""
+    u = re.split(r"[?#]", u, maxsplit=1)[0].rstrip("/")
+    return re.sub(r"^https?://(www\.)?", "", u)
+
+
+def _api(r):
+    return str((r or {}).get("sumber") or "").startswith("api")
+
+
+def _pindah_key(conn, lama, baru):
+    """Gabungkan produk `lama` ke `baru`: riwayat & modal ikut, baris lama dihapus."""
+    if not lama or lama == baru:
+        return
+    conn.execute("UPDATE mp_price_history SET product_key = ? WHERE product_key = ?",
+                 (baru, lama))
+    punya_modal = conn.execute("SELECT 1 FROM mp_modal WHERE product_key = ?",
+                               (baru,)).fetchone()
+    if punya_modal:
+        conn.execute("DELETE FROM mp_modal WHERE product_key = ?", (lama,))
+    else:
+        conn.execute("UPDATE mp_modal SET product_key = ? WHERE product_key = ?",
+                     (baru, lama))
+    conn.execute("DELETE FROM mp_products WHERE product_key = ?", (lama,))
+
+
 def mp_upsert_product(rec, store_id=None, is_own=None):
-    """Simpan produk hasil panen. Return "insert" | "update".
+    """Simpan produk hasil panen. Return "insert" | "update" | "lewat".
 
     Meniru disiplin `upsert_business`: nilai None berarti "gagal dibaca kali ini",
     bukan "sekarang kosong", jadi tidak pernah menimpa nilai lama yang bagus.
+
+    Satu produk = satu baris per toko, diidentifikasi lewat URL kanonik:
+      • rec dari API / baris varian menggantikan baris DOM / listing induk yang
+        URL-nya sama (riwayat harga ikut dipindah)
+      • rec dari DOM untuk produk yang sudah ada versi API-nya memperbarui baris
+        API itu; `rec["product_key"]` diganti ke kunci kanonik supaya pemanggil
+        mencatat snapshot harga ke kunci yang benar
+      • listing induk yang sudah dipecah per varian → "lewat" (tidak disimpan)
     """
     key = rec.get("product_key")
     if not key:
@@ -1946,6 +2013,8 @@ def mp_upsert_product(rec, store_id=None, is_own=None):
         data["store_id"] = store_id
     if is_own is not None:
         data["is_own"] = int(bool(is_own))
+    if "url_kunci" in kolom_valid and rec.get("url"):
+        data["url_kunci"] = mp_url_kunci(rec.get("url"))
     now = _now()
 
     with _lock:
@@ -1954,10 +2023,36 @@ def mp_upsert_product(rec, store_id=None, is_own=None):
                              (key,)).fetchone()
         ada = dict(baris) if baris else None
 
+        warisan = None     # baris lama yang digantikan — tanggal & hitungannya diwarisi
+        if ada is None and data.get("url_kunci") and data.get("store_id"):
+            kembar = [dict(r) for r in conn.execute(
+                "SELECT * FROM mp_products WHERE store_id = ? AND url_kunci = ? "
+                "AND product_key != ?",
+                (data["store_id"], data["url_kunci"], key)).fetchall()]
+            varian_lama = [k for k in kembar if k.get("parent_key")]
+            induk_lama = [k for k in kembar if not k.get("parent_key")]
+            if rec.get("parent_key"):
+                for k in induk_lama:
+                    _pindah_key(conn, k["product_key"], key)
+                warisan = induk_lama[0] if induk_lama else None
+            elif varian_lama:
+                return "lewat"
+            elif induk_lama:
+                lama = min(induk_lama, key=lambda k: (not _api(k), k.get("first_seen_at") or ""))
+                if _api(rec) and not _api(lama):
+                    for k in induk_lama:
+                        _pindah_key(conn, k["product_key"], key)
+                    warisan = lama
+                else:
+                    key = lama["product_key"]
+                    rec["product_key"] = key
+                    data["product_key"] = key
+                    ada = lama
+
         if ada is None:
-            data["first_seen_at"] = now
+            data["first_seen_at"] = (warisan or {}).get("first_seen_at") or now
             data["last_seen_at"] = now
-            data["times_seen"] = 1
+            data["times_seen"] = int((warisan or {}).get("times_seen") or 0) + 1
             data.setdefault("is_own", 0)
             kolom = list(data.keys())
             conn.execute(
@@ -1986,29 +2081,55 @@ def mp_upsert_product(rec, store_id=None, is_own=None):
         return "update"
 
 
-def mp_snapshot_price(product_key, harga, terjual=0, stok=0, run_id=None):
-    """Catat harga HANYA bila berubah dari snapshot terakhir.
+JALUR_HARGA = ("utama", "etalase")
 
-    Menyimpan tiap run apa adanya akan membuat riwayat penuh baris identik dan
-    grafik trennya jadi datar penuh titik palsu. Return True bila benar mencatat.
+
+def jalur_dari_sumber(sumber):
+    """`sumber` record panen → jalur riwayat harga.
+
+    'utama'   = API toko atau halaman produk (varian) — terbukti sama dengan
+                harga di halaman produk (cek langsung 4 Nov 2026).
+    'etalase' = kartu yang dibaca dari halaman toko (etalase, tab produk,
+                hasil cari) lewat DOM: `dom_anchor`, `dom_selector`.
+    """
+    s = str(sumber or "")
+    return "utama" if s.startswith("api") or "varian" in s else "etalase"
+
+
+def mp_snapshot_price(product_key, harga, terjual=0, stok=0, run_id=None,
+                      jalur="utama"):
+    """Catat harga bila berubah, atau bila hari ini belum tercatat.
+
+    • Pembanding = snapshot terakhir dengan JALUR SAMA. Halaman etalase sempat
+      menampilkan harga Rp25.000 di bawah API/halaman produk (3–4 Nov 2026), dan
+      karena dulu jalur tidak dibedakan, setiap pergantian jalur tercatat
+      sebagai "harga berubah" — 303 dari ~330 perubahan ternyata keliru.
+    • Satu titik per hari walau harga tetap, supaya tabel tren bisa membedakan
+      "harga tetap" dari "hari itu tidak dicek". Dalam satu hari tetap tidak
+      ada baris identik.
+    Return True bila benar mencatat.
     """
     if not product_key or not harga:
         return False
+    jalur = jalur if jalur in JALUR_HARGA else "utama"
+    now = _now()
     with _lock:
         conn = get_conn()
         akhir = conn.execute(
-            "SELECT harga, terjual FROM mp_price_history WHERE product_key = ? "
-            "ORDER BY id DESC LIMIT 1", (product_key,)
+            "SELECT harga, terjual, captured_at FROM mp_price_history "
+            "WHERE product_key = ? AND COALESCE(jalur, 'utama') = ? "
+            "ORDER BY captured_at DESC, id DESC LIMIT 1", (product_key, jalur)
         ).fetchone()
         if akhir and int(akhir["harga"] or 0) == int(harga) \
-                and int(akhir["terjual"] or 0) == int(terjual or 0):
+                and int(akhir["terjual"] or 0) == int(terjual or 0) \
+                and str(akhir["captured_at"] or "")[:10] == now[:10]:
             return False
         conn.execute(
             "INSERT INTO mp_price_history "
-            "(product_key, run_id, harga, terjual, stok, captured_at) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
+            "(product_key, run_id, harga, terjual, stok, captured_at, jalur) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
             (product_key, run_id, int(harga), int(terjual or 0),
-             int(stok or 0), _now()),
+             int(stok or 0), now, jalur),
         )
         conn.commit()
         return True
@@ -2036,6 +2157,237 @@ def mp_riwayat_harga(product_key, batas=60):
             "SELECT * FROM mp_price_history WHERE product_key = ? "
             "ORDER BY captured_at DESC LIMIT ?", (product_key, int(batas))
         ).fetchall()]
+
+
+def mp_rapikan_dobel():
+    """Gabungkan produk yang tersimpan lebih dari sekali (aman diulang).
+
+    Mengisi `url_kunci` yang masih kosong, lalu menerapkan aturan yang sama
+    dengan `mp_upsert_product` atas data lama. Return {"grup": n, "dihapus": n}.
+    """
+    hasil = {"grup": 0, "dihapus": 0}
+    with _lock:
+        conn = get_conn()
+        for r in conn.execute("SELECT product_key, url FROM mp_products "
+                              "WHERE url_kunci IS NULL OR url_kunci = ''").fetchall():
+            if r["url"]:
+                conn.execute("UPDATE mp_products SET url_kunci = ? WHERE product_key = ?",
+                             (mp_url_kunci(r["url"]), r["product_key"]))
+        grup = conn.execute(
+            "SELECT store_id, url_kunci FROM mp_products "
+            "WHERE url_kunci IS NOT NULL AND url_kunci != '' "
+            "GROUP BY store_id, url_kunci HAVING COUNT(*) > 1").fetchall()
+        for g in grup:
+            anggota = [dict(r) for r in conn.execute(
+                "SELECT * FROM mp_products WHERE store_id IS ? AND url_kunci = ?",
+                (g["store_id"], g["url_kunci"])).fetchall()]
+            varian = [a for a in anggota if a.get("parent_key")]
+            induk = [a for a in anggota if not a.get("parent_key")]
+            if varian:
+                tujuan, buang = varian[0], induk
+            else:
+                # Utamakan API; di antara yang setara, yang terakhir terlihat.
+                urut = sorted(induk, key=lambda a: a.get("last_seen_at") or "", reverse=True)
+                urut = sorted(urut, key=lambda a: not _api(a))
+                tujuan, buang = urut[0], urut[1:]
+            if not buang:
+                continue
+            hasil["grup"] += 1
+            pertama = min([tujuan.get("first_seen_at") or ""] +
+                          [b.get("first_seen_at") or "" for b in buang if b.get("first_seen_at")])
+            kali = int(tujuan.get("times_seen") or 0) + sum(int(b.get("times_seen") or 0) for b in buang)
+            for b in buang:
+                _pindah_key(conn, b["product_key"], tujuan["product_key"])
+                hasil["dihapus"] += 1
+            conn.execute("UPDATE mp_products SET first_seen_at = ?, times_seen = ? "
+                         "WHERE product_key = ?",
+                         (pertama or tujuan.get("first_seen_at"), kali, tujuan["product_key"]))
+        conn.commit()
+    return hasil
+
+
+def mp_riwayat_banyak(product_keys, per_produk=2):
+    """{product_key: [snapshot terbaru, ...]} untuk banyak produk sekaligus."""
+    keys = [k for k in dict.fromkeys(product_keys or []) if k]
+    hasil = {}
+    if not keys:
+        return hasil
+    with _lock:
+        conn = get_conn()
+        for i in range(0, len(keys), 500):
+            potong = keys[i:i + 500]
+            for r in conn.execute(
+                    "SELECT product_key, harga, captured_at FROM mp_price_history "
+                    f"WHERE product_key IN ({', '.join('?' * len(potong))}) "
+                    "ORDER BY captured_at DESC, id DESC", potong).fetchall():
+                daftar = hasil.setdefault(r["product_key"], [])
+                if len(daftar) < per_produk:
+                    daftar.append({"harga": int(r["harga"] or 0),
+                                   "captured_at": r["captured_at"]})
+    return hasil
+
+
+def mp_harga_sebelumnya(product_keys, sebelum_run_id=None, jalur=None,
+                        sebelum_waktu=None):
+    """{product_key: {harga, captured_at}} — snapshot terakhir SEBELUM run ini.
+
+    `mp_snapshot_price` hanya mencatat saat harga berubah, jadi snapshot run ini
+    sendiri harus dilewati; kalau tidak, "harga sebelumnya" selalu sama dengan
+    harga sekarang untuk setiap produk yang baru saja berubah.
+
+    `jalur` membatasi pembanding ke jalur baca yang sama (lihat
+    mp_snapshot_price). `sebelum_waktu` ('YYYY-mm-dd HH:MM:SS') dipakai saat
+    menghitung ulang file hasil lama: hanya snapshot sebelum run itu dimulai.
+    """
+    keys = [k for k in dict.fromkeys(product_keys or []) if k]
+    hasil = {}
+    if not keys:
+        return hasil
+    with _lock:
+        conn = get_conn()
+        for i in range(0, len(keys), 500):
+            potong = keys[i:i + 500]
+            sql = ("SELECT product_key, harga, captured_at, run_id FROM mp_price_history "
+                   f"WHERE product_key IN ({', '.join('?' * len(potong))})")
+            args = list(potong)
+            if sebelum_run_id:
+                sql += " AND (run_id IS NULL OR run_id != ?)"
+                args.append(sebelum_run_id)
+            if jalur:
+                sql += " AND COALESCE(jalur, 'utama') = ?"
+                args.append(jalur)
+            if sebelum_waktu:
+                sql += " AND captured_at < ?"
+                args.append(sebelum_waktu)
+            sql += " ORDER BY captured_at, id"
+            for r in conn.execute(sql, args).fetchall():
+                # Urut naik berdasarkan waktu: baris terakhir per key yang menang.
+                # (Bukan id: riwayat yang dipulihkan disisipkan belakangan.)
+                hasil[r["product_key"]] = {"harga": int(r["harga"] or 0),
+                                           "captured_at": r["captured_at"]}
+    return hasil
+
+
+def mp_bersihkan_riwayat_jalur(sampai):
+    """Buang catatan "harga berubah" yang keliru dari sebelum ada kolom `jalur`.
+
+    Sebelum 4 Nov 2026 `mp_cari._simpan` mencatat harga kartu etalase tanpa
+    run_id, ke riwayat yang sama dengan API. Kartu etalase sempat Rp25.000 di
+    bawah API, jadi riwayat bolak-balik ±25.000 padahal harganya tidak berubah.
+
+    Hanya menyentuh baris sebelum `sampai`, aman diulang:
+      1. snapshot run_id NULL yang belum bertanda jalur, milik produk yang juga
+         punya snapshot ber-run_id → dihapus (pembandingnya ada)
+      2. sisa run_id NULL → ditandai 'etalase'
+      3. snapshot beruntun identik (harga & terjual) pada HARI yang sama,
+         sisa langkah 1 → dihapus. Beda hari dipertahankan: itu titik harian.
+    Return {"dihapus_jalur": n, "ditandai_etalase": n, "dihapus_kembar": n}.
+    """
+    hasil = {"dihapus_jalur": 0, "ditandai_etalase": 0, "dihapus_kembar": 0}
+    with _lock:
+        conn = get_conn()
+        cur = conn.execute(
+            "DELETE FROM mp_price_history WHERE run_id IS NULL "
+            "AND COALESCE(jalur, 'utama') = 'utama' AND captured_at < ? "
+            "AND product_key IN (SELECT DISTINCT product_key FROM mp_price_history "
+            "                    WHERE run_id IS NOT NULL)", (sampai,))
+        hasil["dihapus_jalur"] = cur.rowcount
+        cur = conn.execute(
+            "UPDATE mp_price_history SET jalur = 'etalase' WHERE run_id IS NULL "
+            "AND COALESCE(jalur, 'utama') = 'utama' AND captured_at < ?", (sampai,))
+        hasil["ditandai_etalase"] = cur.rowcount
+        conn.execute("UPDATE mp_price_history SET jalur = 'utama' WHERE jalur IS NULL")
+
+        buang, lalu = [], None
+        for r in conn.execute(
+                "SELECT id, product_key, COALESCE(jalur, 'utama') AS jalur, harga, "
+                "terjual, captured_at FROM mp_price_history WHERE captured_at < ? "
+                "ORDER BY product_key, jalur, captured_at, id", (sampai,)).fetchall():
+            if (lalu and lalu["product_key"] == r["product_key"]
+                    and lalu["jalur"] == r["jalur"]
+                    and int(lalu["harga"] or 0) == int(r["harga"] or 0)
+                    and int(lalu["terjual"] or 0) == int(r["terjual"] or 0)
+                    and str(lalu["captured_at"])[:10] == str(r["captured_at"])[:10]):
+                buang.append(r["id"])
+                continue
+            lalu = r
+        for i in range(0, len(buang), 500):
+            potong = buang[i:i + 500]
+            conn.execute(f"DELETE FROM mp_price_history WHERE id IN "
+                         f"({', '.join('?' * len(potong))})", potong)
+        hasil["dihapus_kembar"] = len(buang)
+        conn.commit()
+    return hasil
+
+
+def mp_sisip_snapshot(product_key, harga, terjual, run_id, captured_at, jalur="utama"):
+    """Sisipkan snapshot lampau bila hari itu belum ada harga yang sama di jalur ini.
+
+    Dipakai memulihkan titik yang hilang dari file hasil run. Return True bila
+    benar menyisipkan.
+    """
+    if not product_key or not harga or not captured_at:
+        return False
+    with _lock:
+        conn = get_conn()
+        if not conn.execute("SELECT 1 FROM mp_products WHERE product_key = ?",
+                            (product_key,)).fetchone():
+            return False
+        if conn.execute(
+                "SELECT 1 FROM mp_price_history WHERE product_key = ? "
+                "AND COALESCE(jalur, 'utama') = ? AND harga = ? "
+                "AND substr(captured_at, 1, 10) = ?",
+                (product_key, jalur, int(harga), captured_at[:10])).fetchone():
+            return False
+        conn.execute(
+            "INSERT INTO mp_price_history "
+            "(product_key, run_id, harga, terjual, stok, captured_at, jalur) "
+            "VALUES (?, ?, ?, ?, 0, ?, ?)",
+            (product_key, run_id, int(harga), int(terjual or 0), captured_at, jalur))
+        conn.commit()
+        return True
+
+
+def mp_riwayat_rentang(dari, sampai, store_ids=None):
+    """Snapshot harga dalam rentang tanggal ('YYYY-mm-dd', inklusif) + data produk.
+
+    Satu baris per snapshot, urut per produk lalu waktu. Dipakai tabel tren.
+    """
+    sql = ("SELECT h.product_key, COALESCE(h.jalur, 'utama') AS jalur, h.harga, "
+           "h.captured_at, p.nama_produk, p.varian_toko, p.url, p.store_id, "
+           "p.is_own, p.platform, p.last_seen_at, s.nama AS toko "
+           "FROM mp_price_history h JOIN mp_products p ON p.product_key = h.product_key "
+           "LEFT JOIN mp_stores s ON s.id = p.store_id "
+           "WHERE substr(h.captured_at, 1, 10) BETWEEN ? AND ?")
+    args = [dari, sampai]
+    if store_ids:
+        sql += f" AND p.store_id IN ({', '.join('?' * len(store_ids))})"
+        args += list(store_ids)
+    sql += " ORDER BY h.product_key, h.captured_at, h.id"
+    with _lock:
+        return [dict(r) for r in get_conn().execute(sql, args).fetchall()]
+
+
+def mp_harga_terakhir_sebelum(product_keys, tanggal):
+    """{(product_key, jalur): harga} — snapshot terakhir SEBELUM `tanggal`.
+
+    Mengisi sel tren di awal rentang: produk yang harganya terakhir berubah
+    sebelum rentang dimulai tetap punya harga di hari pertama.
+    """
+    keys = [k for k in dict.fromkeys(product_keys or []) if k]
+    hasil = {}
+    with _lock:
+        conn = get_conn()
+        for i in range(0, len(keys), 500):
+            potong = keys[i:i + 500]
+            for r in conn.execute(
+                    "SELECT product_key, COALESCE(jalur, 'utama') AS jalur, harga "
+                    "FROM mp_price_history "
+                    f"WHERE product_key IN ({', '.join('?' * len(potong))}) "
+                    "AND substr(captured_at, 1, 10) < ? ORDER BY captured_at, id",
+                    potong + [tanggal]).fetchall():
+                hasil[(r["product_key"], r["jalur"])] = int(r["harga"] or 0)
+    return hasil
 
 
 # ── Modal & biaya (data milik user) ──
@@ -2177,6 +2529,13 @@ def mp_run_finish(run_id, total=0, filename="", sumber_tier=""):
             (int(total or 0), filename or "", sumber_tier or "", _now(), run_id),
         )
         conn.commit()
+
+
+def mp_runs_list(batas=200):
+    with _lock:
+        return [dict(r) for r in get_conn().execute(
+            "SELECT * FROM mp_runs ORDER BY started_at DESC LIMIT ?",
+            (int(batas),)).fetchall()]
 
 
 # ── Hapus ──

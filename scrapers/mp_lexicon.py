@@ -247,6 +247,13 @@ class Lexicon:
         }
 
 
+# Kata lini produk: identitas barang, bukan bumbu — walau muncul di mayoritas
+# judul. Korpus berasal dari panen BERTARGET, jadi setelah memanen "rtx" berkali-kali
+# `rtx` ada di >35% judul dua toko dan sempat dipelajari sebagai promo (3–4 Nov:
+# setiap run "rtx" jadi 0). Di lexicon per-run `_build_comparison` angkanya 100%.
+_LINI_BENIH = {"rtx", "gtx", "rx", "geforce", "radeon", "ryzen", "arc"}
+
+
 def bangun(judul_per_toko: dict, ambang_promo=0.35, min_toko_promo=2) -> Lexicon:
     """Bangun lexicon dari `{store_id: [judul, ...]}`.
 
@@ -302,7 +309,7 @@ def bangun(judul_per_toko: dict, ambang_promo=0.35, min_toko_promo=2) -> Lexicon
             continue
         if any(ch.isdigit() for ch in t):
             continue
-        if t in _MEREK_BENIH:
+        if t in _MEREK_BENIH or t in _LINI_BENIH:
             continue
         if kelas(t) in ("model", "spek"):
             continue

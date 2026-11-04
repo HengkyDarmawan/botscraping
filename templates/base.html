@@ -45,6 +45,9 @@
     <a href="/pricing" class="nav-item {% if request.path == '/pricing' %}active{% endif %}">
       <i class="bi bi-tags-fill"></i> Price Comparison
     </a>
+    <a href="/pricing/hasil" class="nav-item {% if request.path == '/pricing/hasil' %}active{% endif %}">
+      <i class="bi bi-clipboard-data"></i> Hasil Price Comparison
+    </a>
     <div class="nav-section">DOKUMEN &amp; SURAT</div>
     <a href="/dokumen/baru" class="nav-item {% if request.path == '/dokumen/baru' %}active{% endif %}">
       <i class="bi bi-file-earmark-plus-fill"></i> Buat Dokumen
@@ -157,7 +160,7 @@
   // menunjukkan job yang masih jalan di semua halaman, dan memberi notifikasi
   // saat selesai — walau user sedang membuka menu lain.
   (() => {
-    const HALAMAN = { komponen: '/komponen', gmaps: '/gmaps', saring: '/leads' };
+    const HALAMAN = { komponen: '/komponen', gmaps: '/gmaps', saring: '/leads', pricing: '/pricing/hasil' };
     const KUNCI = 'jobDipantau';
     const baca = () => { try { return JSON.parse(sessionStorage.getItem(KUNCI) || '{}'); } catch (e) { return {}; } };
     const tulis = v => { try { sessionStorage.setItem(KUNCI, JSON.stringify(v)); } catch (e) { /* abaikan */ } };

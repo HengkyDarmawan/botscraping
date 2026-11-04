@@ -52,7 +52,9 @@ _SUMBER_DIPANTAU = (
     "scrapers/pricing.py", "scrapers/mp_api.py", "scrapers/mp_dom.py",
     "scrapers/mp_common.py", "scrapers/mp_session.py", "scrapers/mp_endpoints.py",
     "scrapers/mp_lexicon.py", "scrapers/mp_match.py", "scrapers/mp_harga.py",
-    "scrapers/mp_cari.py", "scrapers/gmaps.py", "scrapers/scoring.py",
+    "scrapers/mp_cari.py", "scrapers/mp_varian.py", "scrapers/mp_tren.py",
+    "scrapers/gmaps.py",
+    "scrapers/scoring.py",
     "scrapers/enrich.py", "scrapers/komponen.py", "scrapers/dokumen_isb.py",
     "db_komponen.py", "komponen_routes.py", "ekspor.py",
     "scrapers/kualitas.py", "scrapers/kontak.py", "scrapers/pesan_web.py",
@@ -320,6 +322,7 @@ JENIS_BERKAS = {
     "webslead": ("Website Leads", "badge-gmaps"),
     "social": ("Social Media", "badge-social"),
     "pricing": ("Price Comparison", "badge-pricing"),
+    "pricing-export": ("Export Price Comparison", "badge-pricing"),
     "komponen": ("Komponen", "badge-komponen"),
     "komponen-export": ("Export Komponen", "badge-komponen"),
 }
@@ -548,6 +551,24 @@ def pricing_stores_add():
         return jsonify({"ok": False, "error": str(e)}), 400
 
 
+@app.route("/pricing/stores/update", methods=["POST"])
+def pricing_stores_update():
+    """Edit nama / URL / platform / penanda toko yang sudah ada."""
+    from scrapers.pricing import update_store
+    data = request.json or {}
+    try:
+        entry = update_store(
+            data.get("id", ""),
+            platform=data.get("platform"),
+            nama=data.get("nama"),
+            url=data.get("url"),
+            is_own=data.get("is_own"),
+        )
+        return jsonify({"ok": True, "store": entry})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+
 @app.route("/pricing/stores/own", methods=["POST"])
 def pricing_stores_own():
     """Tandai toko sebagai milik sendiri / kompetitor.
@@ -599,17 +620,31 @@ def pricing_cek():
             fee_persen=angka("fee_persen"),
             biaya_tetap=angka("biaya_tetap"),
             margin_target=angka("margin_target"),
+            metode=d.get("metode") or None,
         )
     except Exception as e:
         return jsonify({"ok": False, "error": f"{type(e).__name__}: {e}"}), 500
+    if not hasil.get("ok"):
+        return jsonify(hasil)
     # Baris produk mentah tidak ikut dikirim — hanya yang dipakai tabel.
+    nama_toko = {s["id"]: s.get("nama") or s.get("username")
+                 for s in db.mp_stores(hanya_aktif=False)}
     for kunci in ("rival", "milik"):
         hasil[kunci] = [
-            {k: b.get(k) for k in ("nama_produk", "harga", "toko", "store_id",
-                                   "terjual", "rating", "url", "platform",
-                                   "is_own", "product_key")}
+            dict({k: b.get(k) for k in ("nama_produk", "harga", "toko", "store_id",
+                                        "terjual", "rating", "url", "platform",
+                                        "is_own", "product_key", "varian_toko",
+                                        "harga_sebelumnya", "perubahan",
+                                        "tgl_harga_sebelumnya")},
+                 toko=b.get("toko") or nama_toko.get(b.get("store_id")))
             for b in (hasil.get(kunci) or [])
         ]
+    # `per_toko` dikunci store_id; ubah ke nama supaya bisa langsung ditampilkan.
+    stat = hasil.get("statistik") or {}
+    if stat.get("per_toko"):
+        stat["per_toko"] = [{"store_id": sid, "toko": nama_toko.get(sid, sid),
+                             "harga": h} for sid, h in
+                            sorted(stat["per_toko"].items(), key=lambda x: x[1])]
     return jsonify(hasil)
 
 
@@ -663,6 +698,102 @@ def pricing_modal():
 def pricing_gaya():
     from scrapers.pricing import gaya_toko
     return jsonify(gaya_toko(request.args.get("store_id") or None))
+
+
+@app.route("/pricing/riwayat", methods=["GET"])
+def pricing_riwayat():
+    """Riwayat harga satu produk (snapshot hanya dicatat saat harga berubah)."""
+    key = request.args.get("product_key") or ""
+    if not key:
+        return jsonify({"ok": False, "error": "product_key kosong"}), 400
+    return jsonify({"ok": True, "riwayat": db.mp_riwayat_harga(key, batas=60)})
+
+
+@app.route("/pricing/export/kolom")
+def pricing_export_kolom():
+    from scrapers.pricing import katalog_ekspor
+    return jsonify(katalog_ekspor())
+
+
+@app.route("/pricing/export", methods=["POST"])
+def pricing_export():
+    """Export ulang satu hasil perbandingan dengan kolom & sheet pilihan user."""
+    from scrapers.pricing import ekspor
+    d = request.json or {}
+    nama_file = Path(str(d.get("filename") or "")).name
+    if not nama_file.startswith("pricing_"):
+        return jsonify({"ok": False, "error": "File hasil tidak dikenal."}), 400
+    try:
+        nama, n = ekspor(nama_file, d.get("kolom") or [],
+                         fmt=d.get("format") or "xlsx",
+                         sheets=d.get("sheet") or ["harga"],
+                         metode=d.get("metode") or None,
+                         baris=d.get("baris") or "semua",
+                         urut=d.get("urut") or "kelompok")
+    except FileNotFoundError:
+        return jsonify({"ok": False, "error": "File hasil sudah tidak ada."}), 404
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"{type(e).__name__}: {e}"}), 500
+    if not nama:
+        return jsonify({"ok": False, "error": "Tidak ada baris yang cocok dengan pilihan "
+                                              "'Baris yang ikut' — coba pilih 'Semua baris'."}), 404
+    return jsonify({"ok": True, "jumlah": n, "url": url_for("download", filename=nama)})
+
+
+@app.route("/pricing/export/pratinjau", methods=["POST"])
+def pricing_export_pratinjau():
+    """Beberapa baris pertama yang akan diexport, untuk pratinjau di popup."""
+    from scrapers.pricing import pratinjau
+    d = request.json or {}
+    nama_file = Path(str(d.get("filename") or "")).name
+    if not nama_file.startswith("pricing_"):
+        return jsonify({"ok": False, "error": "File hasil tidak dikenal."}), 400
+    try:
+        return jsonify(pratinjau(nama_file, d.get("kolom") or [],
+                                 sheets=d.get("sheet") or ["harga"],
+                                 baris=d.get("baris") or "semua",
+                                 urut=d.get("urut") or "kelompok",
+                                 metode=d.get("metode") or None))
+    except FileNotFoundError:
+        return jsonify({"ok": False, "error": "File hasil sudah tidak ada."}), 404
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"{type(e).__name__}: {e}"}), 500
+
+
+@app.route("/pricing/tren/export", methods=["POST"])
+def pricing_tren_export():
+    """Excel tren harga harian dari riwayat harga (lintas run)."""
+    from scrapers.mp_tren import ekspor as ekspor_tren
+    d = request.json or {}
+    try:
+        dari = datetime.strptime(str(d.get("dari") or ""), "%Y-%m-%d").strftime("%Y-%m-%d")
+        sampai = datetime.strptime(str(d.get("sampai") or ""), "%Y-%m-%d").strftime("%Y-%m-%d")
+    except ValueError:
+        return jsonify({"ok": False, "error": "Tanggal tidak valid."}), 400
+    store_ids = [str(s) for s in (d.get("store_ids") or []) if s]
+    try:
+        nama, info = ekspor_tren(dari, sampai, store_ids=store_ids,
+                                 kueri=str(d.get("kueri") or "").strip(),
+                                 metode=d.get("metode") or None)
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"{type(e).__name__}: {e}"}), 500
+    if not nama:
+        return jsonify({"ok": False, "error": info}), 404
+    return jsonify({"ok": True, "info": info, "url": url_for("download", filename=nama)})
+
+
+@app.route("/pricing/hasil")
+def pricing_hasil():
+    """Menu terpisah khusus hasil price comparison."""
+    from scrapers.pricing import daftar_hasil
+    return render_template("pricing_hasil.html", files=daftar_hasil())
+
+
+@app.route("/pricing/hasil/hapus", methods=["POST"])
+def pricing_hasil_hapus():
+    from scrapers.pricing import hapus_hasil
+    ok = hapus_hasil((request.json or {}).get("filename") or "")
+    return jsonify({"ok": ok})
 
 
 @app.route("/pricing/data", methods=["GET"])
@@ -1160,7 +1291,11 @@ def leads_export():
 
 @app.route("/results")
 def results():
-    files = sorted(OUTPUT_DIR.glob("*.xlsx"), key=lambda f: f.stat().st_mtime, reverse=True)
+    # Hasil price comparison punya menunya sendiri (/pricing/hasil) supaya tidak
+    # bercampur dengan file leads.
+    files = sorted((f for f in OUTPUT_DIR.glob("*.xlsx")
+                    if not f.name.startswith("pricing")),
+                   key=lambda f: f.stat().st_mtime, reverse=True)
     file_list = []
     for f in files:
         rows, cols = _info_xlsx(f)

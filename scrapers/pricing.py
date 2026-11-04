@@ -35,6 +35,7 @@ from . import mp_harga
 from . import mp_lexicon
 from . import mp_match
 from . import mp_session
+from . import mp_varian
 
 OUTPUT_DIR = Path("output")
 DATA_DIR = Path("data")
@@ -110,9 +111,33 @@ def _migrasi_stores():
         pass
 
 
+_sudah_rapikan = False
+
+
+def _rapikan_dobel_sekali():
+    """Gabungkan produk yang tersimpan dobel (sekali per proses).
+
+    Sebelum 3 November, produk yang dipanen lewat DOM lalu lewat API tersimpan
+    dua kali dengan kunci berbeda, dan Cek Harga menampilkannya dua kali.
+    """
+    global _sudah_rapikan
+    if _sudah_rapikan:
+        return
+    _sudah_rapikan = True
+    try:
+        hasil = db.mp_rapikan_dobel()
+        if hasil.get("dihapus"):
+            print(f"[pricing] {hasil['dihapus']} produk dobel digabung "
+                  f"({hasil['grup']} grup)", flush=True)
+    except Exception as e:
+        print(f"[pricing] gagal merapikan produk dobel: {type(e).__name__}: {e}",
+              flush=True)
+
+
 def load_stores() -> list:
     """Daftar toko dari mp_stores (migrasi otomatis dari stores.json)."""
     _migrasi_stores()
+    _rapikan_dobel_sekali()
     try:
         return db.mp_stores(hanya_aktif=False)
     except Exception:
@@ -165,6 +190,12 @@ def add_store(platform: str, nama: str, url: str, is_own=False) -> dict:
     if not nama:
         nama = username
     stores = load_stores()
+    # Toko yang sama dua kali = suaranya dihitung ganda di median pasar
+    # ('toko-expert-komputer' sempat terdaftar sebagai 558 dan 581).
+    kembar = next((s for s in stores if s.get("platform") == platform
+                   and (s.get("username") or "").lower() == username.lower()), None)
+    if kembar:
+        raise ValueError(f"Toko sudah terdaftar sebagai '{kembar.get('nama') or username}'")
     new_id = f"{platform[:3]}-{_slugify(nama)}-{random.randint(100, 999)}"
     entry = {"id": new_id, "platform": platform, "nama": nama, "url": url,
              "username": username, "is_own": int(bool(is_own))}
@@ -185,6 +216,43 @@ def set_store_own(store_id: str, is_own) -> bool:
     db.mp_store_set_own(store_id, is_own)
     save_stores(load_stores())
     return True
+
+
+def update_store(store_id: str, platform=None, nama=None, url=None, is_own=None) -> dict:
+    """Ubah data toko yang sudah ada. Return entri setelah diubah.
+
+    Ganti URL/username = toko lain secara efektif, jadi shop_id, galat terakhir,
+    dan cache etalase toko lama dibuang supaya di-resolve ulang saat panen
+    berikutnya. Produk & riwayat harga yang sudah tersimpan dipertahankan.
+    """
+    stores = load_stores()
+    lama = next((s for s in stores if s.get("id") == store_id), None)
+    if not lama:
+        raise ValueError("Toko tidak ditemukan")
+
+    platform = (platform or lama.get("platform") or "").strip().lower()
+    if platform not in ("tokopedia", "shopee"):
+        raise ValueError("Platform harus 'tokopedia' atau 'shopee'")
+    url = (url if url is not None else lama.get("url") or "").strip()
+    if not url:
+        raise ValueError("URL / username wajib diisi")
+    if not url.startswith("http"):
+        base = "https://www.tokopedia.com" if platform == "tokopedia" else "https://shopee.co.id"
+        url = f"{base}/{_slugify(url)}"
+    username = _username_from_url(platform, url)
+    nama = (nama if nama is not None else lama.get("nama") or "").strip() or username
+
+    ganti_toko = (platform != lama.get("platform")
+                  or username != (lama.get("username") or ""))
+    entry = {"id": store_id, "platform": platform, "nama": nama, "url": url,
+             "username": username}
+    db.mp_store_upsert(entry)
+    if ganti_toko:
+        db.mp_store_reset_resolve(store_id)
+    if is_own is not None and int(bool(is_own)) != int(bool(lama.get("is_own"))):
+        db.mp_store_set_own(store_id, is_own)
+    save_stores(load_stores())
+    return next(s for s in load_stores() if s.get("id") == store_id)
 
 
 def delete_store(store_id: str) -> bool:
@@ -551,10 +619,13 @@ def _ke_baris(rec, store):
         "toko": store.get("nama") or store.get("username") or "-",
         "rating": rec.get("rating") or "-",
         "terjual": rec.get("terjual") or 0,
-        "harga_coret": _format_price(rec.get("harga_coret")),
+        "harga_coret": int(rec.get("harga_coret") or 0),
         "url": rec.get("url") or "",
         "sumber": rec.get("sumber") or "",
         "product_key": rec.get("product_key") or "",
+        "varian_toko": rec.get("varian_toko") or "",
+        "parent_key": rec.get("parent_key") or "",
+        "stok": rec.get("stok") or 0,
         # Wajib ikut: statistik pasar mengeluarkan baris toko sendiri, dan tanpa
         # penanda ini harga kita ikut menaikkan rata-rata pembandingnya sendiri.
         "is_own": int(bool(store.get("is_own"))),
@@ -584,8 +655,8 @@ def _simpan_shop_id(store):
 
 async def _scrape_store(page, store, max_results, cb, base_pct,
                         manual=False, keyword="", berhenti=None, pacer=None,
-                        run_id=None):
-    """Panen satu toko lewat mp_api.panen_toko (api → anchor → selector).
+                        run_id=None, lex=None, baca_varian=False):
+    """Panen satu toko lewat mp_api.panen_toko (api → cari → etalase → anchor).
 
     Menggantikan dua fungsi lama yang langsung menembak `_extract_products`
     dengan selector halaman pencarian — penyebab tiga run 0-hasil pada 14 Agustus.
@@ -599,7 +670,7 @@ async def _scrape_store(page, store, max_results, cb, base_pct,
         rows, sumber, sebab = await mp_api.panen_toko(
             store, page, maks=max_results, keyword=keyword,
             sel=_SEL.get(store["platform"]), cb=cb, berhenti=berhenti,
-            pacer=pacer)
+            pacer=pacer, lex=lex, run_id=run_id)
     except Exception as e:
         return [], f"{type(e).__name__}: {e}"
 
@@ -610,18 +681,44 @@ async def _scrape_store(page, store, max_results, cb, base_pct,
         db.mp_store_status(store.get("id"), ok=False, error=sebab)
         return [], sebab or "tidak ada produk"
 
+    if baca_varian and not (berhenti and berhenti()):
+        cb(None, f"{label}: membaca varian {min(len(rows), mp_varian.MAKS_PRODUK)} "
+                 f"produk...", 0)
+        try:
+            rows, n_var = await mp_varian.perluas_varian(
+                page, rows, keyword=keyword, lex=lex, pacer=pacer, cb=cb,
+                berhenti=berhenti)
+            if n_var:
+                sumber += "+varian"
+        except Exception as e:
+            cb(None, f"⚠ {label}: gagal membaca varian ({type(e).__name__}) — "
+                     f"dipakai harga listing saja", 0)
+
     # Simpan record MENTAH (17 field), bukan baris Excel yang sudah dipangkas —
     # `image_url`, `stok`, `lokasi`, dan `jumlah_ulasan` hilang di `_ke_baris`,
     # dan tanpa itu analisis berikutnya tidak punya bahan.
+    for r in rows:
+        r.setdefault("store_id", store.get("id"))
+    sebelum = len(rows)
+    rows = mp_api.buang_dobel(rows)
+    if len(rows) < sebelum:
+        cb(None, f"  ↳ {sebelum - len(rows)} produk dobel dibuang", 0)
+
     baru = diperbarui = 0
     for r in rows:
         try:
+            # `mp_upsert_product` bisa mengganti r["product_key"] ke kunci
+            # kanonik (produk yang sama dari jalur panen lain) — snapshot di
+            # bawah sengaja membaca kuncinya SETELAH upsert.
             aksi = db.mp_upsert_product(r, store_id=store.get("id"),
                                         is_own=store.get("is_own"))
             baru += (aksi == "insert")
             diperbarui += (aksi == "update")
+            if aksi == "lewat":
+                continue
             db.mp_snapshot_price(r.get("product_key"), r.get("harga"),
-                                 r.get("terjual"), r.get("stok"), run_id=run_id)
+                                 r.get("terjual"), r.get("stok"), run_id=run_id,
+                                 jalur=db.jalur_dari_sumber(r.get("sumber")))
         except Exception as e:
             cb(None, f"⚠ gagal menyimpan '{(r.get('nama_produk') or '')[:40]}': {e}", 0)
     db.mp_store_status(store.get("id"), ok=True)
@@ -716,19 +813,57 @@ async def _scrape_custom_url(url, selector_harga, selector_nama, headless, proxy
 
 # ─── Analisis & rekomendasi ───────────────────────────────────────────────────
 
-def _build_comparison(all_results: list) -> list:
-    """Statistik pasar PER PRODUK, bukan satu angka untuk seluruh sheet.
+def isi_perubahan(rows, sebelum_run_id=None, sebelum_waktu=None):
+    """Isi harga_sebelumnya / perubahan / perubahan_persen dari riwayat harga.
+
+    Pembanding diambil dari JALUR baca yang sama (API vs kartu halaman toko):
+    dua jalur itu sempat selisih Rp25.000 dan, selama tidak dibedakan, setiap
+    pergantian jalur muncul sebagai "harga naik/turun Rp25.000".
+    `sebelum_waktu` dipakai saat file hasil lama diunduh ulang.
+    """
+    per_jalur = {}
+    for r in rows:
+        per_jalur.setdefault(db.jalur_dari_sumber(r.get("sumber")), []).append(r)
+    for jalur, anggota in per_jalur.items():
+        try:
+            lalu = db.mp_harga_sebelumnya([r.get("product_key") for r in anggota],
+                                          sebelum_run_id=sebelum_run_id, jalur=jalur,
+                                          sebelum_waktu=sebelum_waktu)
+        except Exception:
+            lalu = {}
+        for r in anggota:
+            sebelum = lalu.get(r.get("product_key") or "")
+            r["harga_sebelumnya"] = sebelum["harga"] if sebelum else None
+            r["tgl_harga_sebelumnya"] = (sebelum or {}).get("captured_at") or ""
+            if sebelum and r.get("harga") and sebelum["harga"] != r["harga"]:
+                r["perubahan"] = r["harga"] - sebelum["harga"]
+                r["perubahan_persen"] = round(r["perubahan"] / sebelum["harga"] * 100, 1) \
+                    if sebelum["harga"] else None
+            else:
+                r["perubahan"] = 0 if sebelum else None
+                r["perubahan_persen"] = 0.0 if sebelum else None
+    return rows
+
+
+def _build_comparison(all_results: list, metode=mp_harga.METODE_DEFAULT,
+                      run_id=None) -> list:
+    """Statistik pasar PER PRODUK, dan median-nya ANTAR TOKO.
 
     Versi lama merata-ratakan setiap baris hasil scrape apa pun produknya, lalu
     menyarankan `rata2 × 0.95` yang sama untuk semuanya — harga RAM dan GPU masuk
-    ke satu rata-rata. Sekarang produk dikelompokkan dulu lewat `mp_match`, dan
-    tiap kelompok punya statistiknya sendiri.
+    ke satu rata-rata. Sekarang produk dikelompokkan dulu lewat `mp_match`, tiap
+    kelompok punya statistiknya sendiri, dan tiap TOKO diwakili satu harga
+    (`metode`: termurah per toko / median per toko) sebelum mediannya dihitung —
+    toko dengan sepuluh listing serupa tidak lagi bersuara sepuluh kali.
 
     Tiga hal yang dikeluarkan dari statistik pasar:
       • baris toko sendiri (`is_own`) — kalau tidak, harga kita ikut menaikkan
         rata-rata yang sedang kita bandingkan dengan diri sendiri
       • baris tebakan Gemini (`sumber == 'ai'`)
       • pencilan harga (aksesori, bundling, cicilan)
+
+    Setiap baris juga dibekali `harga_sebelumnya` dari riwayat harga, supaya
+    perubahan harga kompetitor sejak panen terakhir terlihat.
     """
     if not all_results:
         return []
@@ -753,41 +888,101 @@ def _build_comparison(all_results: list) -> list:
     # `kelompokkan` mengembalikan objek dict yang sama, bukan salinannya.
     per_baris = {}
     for g in grup_list:
-        hasil = mp_harga.analisa(g, modal=None)
+        hasil = mp_harga.analisa(g, modal=None, metode=metode)
         stat = hasil.get("statistik") or {}
-        if not stat.get("n"):
-            continue
         seimbang = next((b for b in hasil.get("band", [])
                          if b["nama"] in ("Seimbang", "Harga Impas Minimum")), None)
         for b in g["baris"]:
             per_baris[id(b)] = (g, stat, seimbang)
+
+    isi_perubahan(all_results, sebelum_run_id=run_id)
 
     for r in all_results:
         for k in ("_token", "_model", "_skor"):
             r.pop(k, None)
         cocok = per_baris.get(id(r))
         if not cocok:
-            r.setdefault("varian", "-")
-            r.setdefault("median_pasar", "-")
-            r.setdefault("rekomendasi_harga", "-")
-            r.setdefault("vs_median", "-")
+            r.setdefault("varian", r.get("nama_produk") or "-")
+            r.setdefault("kelompok", f"solo:{r.get('product_key') or id(r)}")
+            r.setdefault("median_pasar", None)
+            r.setdefault("rekomendasi_harga", None)
+            r.setdefault("vs_median", None)
+            r.setdefault("n_toko", 0)
             r.setdefault("n_pembanding", 0)
             continue
         g, stat, seimbang = cocok
         r["varian"] = g["label"]
-        r["n_pembanding"] = stat["n"]
-        r["median_pasar"] = _format_price(stat["median"])
-        r["rekomendasi_harga"] = seimbang["harga_tampil"] if seimbang else "-"
-        if r.get("harga"):
-            selisih = r["harga"] - stat["median"]
-            r["vs_median"] = (f"+{_format_price(selisih)}" if selisih > 0
-                              else f"-{_format_price(abs(selisih))}" if selisih else "0")
+        r["kelompok"] = g["kunci"]
+        r["metode_median"] = mp_harga.METODE_MEDIAN.get(stat.get("metode"), "")
+        r["n_toko"] = stat.get("n", 0)
+        r["n_pembanding"] = stat.get("n_listing", 0)
+        r["median_pasar"] = stat.get("median")
+        r["rekomendasi_harga"] = seimbang["harga"] if seimbang else None
+        if r.get("harga") and stat.get("median"):
+            r["vs_median"] = r["harga"] - stat["median"]
+            r["vs_median_persen"] = round(r["vs_median"] / stat["median"] * 100, 1)
         else:
-            r["vs_median"] = "-"
+            r["vs_median"] = None
 
     all_results.sort(key=lambda x: (x.get("varian") or "",
                                     x.get("harga") or 999_999_999))
     return all_results
+
+
+def _matriks(rows, metode=mp_harga.METODE_DEFAULT):
+    """Satu baris per kelompok produk, satu kolom per toko.
+
+    Ini bentuk yang sebenarnya dibaca orang saat membandingkan harga: "produk X
+    di toko A sekian, di toko B sekian, median antar toko sekian". Harga per toko
+    memakai metode yang sama dengan median, supaya angkanya konsisten.
+    Return (daftar_toko, baris_matriks).
+    """
+    nama_toko, own_toko = {}, set()
+    for r in rows:
+        sid = r.get("store_id") or r.get("toko") or "?"
+        nama_toko.setdefault(sid, r.get("toko") or sid)
+        if r.get("is_own"):
+            own_toko.add(sid)
+    toko_urut = sorted(nama_toko, key=lambda s: (s not in own_toko,
+                                                 str(nama_toko[s]).lower()))
+
+    per_kelompok = {}
+    for r in rows:
+        per_kelompok.setdefault(r.get("kelompok") or r.get("product_key"), []).append(r)
+
+    hasil = []
+    for kunci, baris in per_kelompok.items():
+        wakil = mp_harga.harga_per_toko(baris, metode)
+        rival = [b for b in baris if not b.get("is_own")]
+        stat = mp_harga.statistik_pasar(rival, metode)
+        kita = [h for s, h in wakil.items() if s in own_toko]
+        harga_kita = min(kita) if kita else None
+        termurah = None
+        if stat.get("n"):
+            per_rival = {s: h for s, h in wakil.items() if s not in own_toko}
+            sid_min = min(per_rival, key=per_rival.get) if per_rival else None
+            termurah = nama_toko.get(sid_min) if sid_min else None
+        hasil.append({
+            "produk": baris[0].get("varian") or baris[0].get("nama_produk") or "-",
+            "n_toko": len(wakil),
+            "toko": {nama_toko[s]: wakil.get(s) for s in toko_urut if s in wakil},
+            "termurah": stat.get("min"),
+            "median": stat.get("median"),
+            "termahal": stat.get("maks"),
+            "toko_termurah": termurah or "",
+            "harga_kita": harga_kita,
+            "selisih_kita": (harga_kita - stat["median"])
+                            if harga_kita and stat.get("median") else None,
+        })
+    hasil.sort(key=lambda m: (-m["n_toko"], m["produk"].lower()))
+    return [nama_toko[s] for s in toko_urut], hasil
+
+
+def _perubahan(rows):
+    """Baris yang harganya berubah sejak snapshot sebelumnya, terbesar dulu."""
+    keluar = [r for r in rows if r.get("perubahan")]
+    keluar.sort(key=lambda r: -abs(r.get("perubahan_persen") or 0))
+    return keluar
 
 
 def _judul_per_toko(baris):
@@ -868,43 +1063,514 @@ async def _gemini_pricing(keyword, sources, max_results, api_key, cb):
     return results
 
 
-# ─── Excel writer ─────────────────────────────────────────────────────────────
+# ─── Excel writer & export pilih kolom ────────────────────────────────────────
 
-def _write_excel(all_results, cb) -> str:
+# (kunci, label, grup, tipe). `tipe` menentukan format sel: harga ditulis
+# sebagai ANGKA berformat rupiah, bukan teks "Rp 1.000" — supaya tim bisa
+# langsung men-sortir dan menjumlah di Excel.
+KOLOM_EKSPOR = [
+    ("varian", "Kelompok Produk", "Produk", "teks"),
+    ("nama_produk", "Nama Produk", "Produk", "teks"),
+    ("varian_toko", "Varian", "Produk", "teks"),
+    ("platform", "Platform", "Produk", "teks"),
+    ("url", "Link Produk", "Produk", "teks"),
+    ("toko", "Toko", "Toko", "teks"),
+    ("is_own", "Toko Sendiri", "Toko", "ya_tidak"),
+    ("harga", "Harga", "Harga", "uang"),
+    ("harga_coret", "Harga Coret", "Harga", "uang"),
+    ("harga_sebelumnya", "Harga Sebelumnya", "Riwayat", "uang"),
+    ("perubahan", "Perubahan (Rp)", "Riwayat", "uang"),
+    ("perubahan_persen", "Perubahan (%)", "Riwayat", "persen"),
+    ("tgl_harga_sebelumnya", "Tanggal Harga Sebelumnya", "Riwayat", "teks"),
+    ("n_toko", "Jumlah Toko Pembanding", "Pasar", "angka"),
+    ("median_pasar", "Median Antar Toko", "Pasar", "uang"),
+    ("vs_median", "Selisih vs Median", "Pasar", "uang"),
+    ("vs_median_persen", "Selisih vs Median (%)", "Pasar", "persen"),
+    ("rekomendasi_harga", "Rekomendasi Harga", "Pasar", "uang"),
+    ("metode_median", "Metode Median", "Pasar", "teks"),
+    ("n_pembanding", "Jumlah Listing Pembanding", "Pasar", "angka"),
+    ("rating", "Rating", "Lainnya", "teks"),
+    ("terjual", "Terjual", "Lainnya", "angka"),
+    ("stok", "Stok", "Lainnya", "angka"),
+    ("sumber", "Sumber Data", "Lainnya", "teks"),
+]
+_LABEL = {k: l for k, l, _, _ in KOLOM_EKSPOR}
+_TIPE = {k: t for k, _, _, t in KOLOM_EKSPOR}
+
+# Pilihan cepat. Urutan di sini = urutan kartu di popup; `rekomendasi` diberi
+# bintang dan dipakai saat user belum pernah memilih apa pun.
+PRESET_INFO = {
+    "ringkas": {
+        "label": "Perbandingan Ringkas", "ikon": "bi-star-fill", "rekomendasi": True,
+        "desc": "Paling enak dibaca tim: sheet Matriks (harga tiap toko berdampingan "
+                "per produk) + daftar harga dengan selisih terhadap median.",
+        "kolom": ["varian", "nama_produk", "varian_toko", "toko", "harga",
+                  "median_pasar", "vs_median_persen", "perubahan", "url"],
+        "sheet": ["matriks", "harga"], "baris": "semua", "urut": "kelompok",
+    },
+    "toko_harga": {
+        "label": "Toko + Harga", "ikon": "bi-shop",
+        "desc": "Hanya dua kolom: nama toko dan harganya. Untuk dicek cepat atau "
+                "ditempel ke chat.",
+        "kolom": ["toko", "harga"],
+        "sheet": ["harga"], "baris": "semua", "urut": "termurah",
+    },
+    "produk_toko_harga": {
+        "label": "Produk + Toko + Harga", "ikon": "bi-list-ul",
+        "desc": "Nama produk, varian, toko, dan harga — daftar harga polos tanpa "
+                "analisis.",
+        "kolom": ["nama_produk", "varian_toko", "toko", "harga"],
+        "sheet": ["harga"], "baris": "semua", "urut": "kelompok",
+    },
+    "posisi_kita": {
+        "label": "Posisi Harga Toko Kita", "ikon": "bi-bullseye",
+        "desc": "Apakah harga kita lebih murah/mahal dari median pesaing, plus "
+                "rekomendasi harga. Hanya produk yang dijual di ≥2 toko.",
+        "kolom": ["varian", "nama_produk", "toko", "is_own", "harga",
+                  "median_pasar", "vs_median", "vs_median_persen",
+                  "rekomendasi_harga"],
+        "sheet": ["matriks", "harga"], "baris": "multi_toko", "urut": "selisih",
+    },
+    "perubahan": {
+        "label": "Pantau Perubahan Harga", "ikon": "bi-graph-up-arrow",
+        "desc": "Hanya produk yang harganya naik/turun sejak panen sebelumnya, "
+                "perubahan terbesar di atas.",
+        "kolom": ["nama_produk", "varian_toko", "toko", "harga_sebelumnya", "harga",
+                  "perubahan", "perubahan_persen", "tgl_harga_sebelumnya"],
+        "sheet": ["perubahan", "harga"], "baris": "berubah", "urut": "perubahan",
+    },
+    "lengkap": {
+        "label": "Semua Kolom", "ikon": "bi-grid-3x3-gap",
+        "desc": "Semua kolom dan semua sheet — untuk analisis lanjutan di Excel.",
+        "kolom": [k for k, _, _, _ in KOLOM_EKSPOR],
+        "sheet": ["harga", "matriks", "perubahan"], "baris": "semua", "urut": "kelompok",
+    },
+}
+PRESET_EKSPOR = {k: v["kolom"] for k, v in PRESET_INFO.items()}
+PRESET_LABEL = {k: v["label"] for k, v in PRESET_INFO.items()}
+
+OPSI_BARIS = [
+    ("semua", "Semua baris"),
+    ("multi_toko", "Hanya produk yang dijual di ≥2 toko (bisa dibandingkan)"),
+    ("berubah", "Hanya yang harganya berubah sejak panen sebelumnya"),
+    ("tanpa_sendiri", "Tanpa toko sendiri (pesaing saja)"),
+]
+OPSI_URUT = [
+    ("kelompok", "Per kelompok produk"),
+    ("termurah", "Harga termurah dulu"),
+    ("selisih", "Selisih vs median terbesar"),
+    ("perubahan", "Perubahan harga terbesar"),
+    ("toko", "Nama toko A–Z"),
+]
+
+SHEET_EKSPOR = [
+    ("harga", "Harga (detail per produk & toko)"),
+    ("matriks", "Matriks Produk × Toko"),
+    ("perubahan", "Perubahan Harga"),
+]
+
+# Kolom bawaan file hasil panen (sebelum user memilih apa pun).
+_KOLOM_BAWAAN = ["varian", "nama_produk", "varian_toko", "platform", "toko",
+                 "harga", "harga_coret", "harga_sebelumnya", "perubahan",
+                 "perubahan_persen", "n_toko", "median_pasar", "vs_median",
+                 "rekomendasi_harga", "rating", "terjual", "sumber", "url"]
+
+
+def katalog_ekspor() -> dict:
+    """Data pemilih kolom untuk front-end (format sama dengan ekspor.katalog)."""
+    return {
+        "kolom": [{"k": k, "label": l, "grup": g} for k, l, g, _ in KOLOM_EKSPOR],
+        "preset": PRESET_EKSPOR,
+        "preset_label": PRESET_LABEL,
+        "preset_info": PRESET_INFO,
+        "urutan_preset": list(PRESET_INFO),
+        "sheet": [{"k": k, "label": l} for k, l in SHEET_EKSPOR],
+        "preset_awal": "ringkas",
+        "opsi": [
+            {"k": "baris", "label": "Baris yang ikut", "awal": "semua",
+             "pilihan": [{"v": v, "label": l} for v, l in OPSI_BARIS]},
+            {"k": "urut", "label": "Urutkan", "awal": "kelompok",
+             "pilihan": [{"v": v, "label": l} for v, l in OPSI_URUT]},
+        ],
+        "pratinjau": True,
+    }
+
+
+def _saring_urut(rows, baris="semua", urut="kelompok"):
+    """Filter & urutan baris yang dipilih di popup. Dipakai export DAN pratinjau,
+    supaya yang terlihat di pratinjau persis isi file-nya."""
+    rows = list(rows or [])
+    if baris == "multi_toko":
+        toko_per = {}
+        for r in rows:
+            k = r.get("kelompok") or r.get("varian") or r.get("product_key")
+            toko_per.setdefault(k, set()).add(r.get("store_id") or r.get("toko"))
+        rows = [r for r in rows
+                if len(toko_per.get(r.get("kelompok") or r.get("varian")
+                                    or r.get("product_key"), ())) >= 2]
+    elif baris == "berubah":
+        rows = [r for r in rows if r.get("perubahan")]
+    elif baris == "tanpa_sendiri":
+        rows = [r for r in rows if not r.get("is_own")]
+
+    def angka(v, kosong):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return kosong
+
+    if urut == "termurah":
+        rows.sort(key=lambda r: angka(r.get("harga"), 9e18))
+    elif urut == "selisih":
+        rows.sort(key=lambda r: -abs(angka(r.get("vs_median_persen"), 0)))
+    elif urut == "perubahan":
+        rows.sort(key=lambda r: -abs(angka(r.get("perubahan_persen"), 0)))
+    elif urut == "toko":
+        rows.sort(key=lambda r: (str(r.get("toko") or "").lower(),
+                                 angka(r.get("harga"), 9e18)))
+    else:
+        rows.sort(key=lambda r: (str(r.get("varian") or "").lower(),
+                                 angka(r.get("harga"), 9e18)))
+    return rows
+
+
+def _tampil(k, v):
+    """Nilai sel untuk pratinjau, diformat seperti yang akan terlihat di Excel."""
+    v = _nilai({k: v}, k)
+    t = _TIPE.get(k)
+    if v is None or v == "":
+        return ""
+    if t == "uang":
+        return ("-" if v < 0 else "") + "Rp " + f"{abs(int(v)):,}".replace(",", ".")
+    if t == "persen":
+        return f"{v * 100:+.1f}%".replace(".", ",")
+    return str(v)[:70]
+
+
+def pratinjau(filename, kolom, sheets=None, baris="semua", urut="kelompok",
+              metode=None, n=5):
+    """Beberapa baris pertama yang akan diexport, untuk popup "seperti ini"."""
+    data = baca_hasil(filename)
+    rows = _saring_urut(data.get("rows") or [], baris, urut)
+    metode = metode or data.get("metode") or mp_harga.METODE_DEFAULT
+    kolom = [k for k in (kolom or []) if k in _LABEL] or list(_KOLOM_BAWAAN)
+    info_sheet = {}
+    sheets = [x for x in (sheets or []) if x in dict(SHEET_EKSPOR)] or ["harga"]
+    if "matriks" in sheets:
+        toko, mat = _matriks(rows, metode)
+        info_sheet["matriks"] = f"{len(mat)} produk × {len(toko)} toko"
+    if "perubahan" in sheets:
+        info_sheet["perubahan"] = f"{len(_perubahan(rows))} harga berubah"
+    if "harga" in sheets:
+        info_sheet["harga"] = f"{len(rows)} baris"
+    return {
+        "ok": True,
+        "kolom": [_LABEL[k] for k in kolom],
+        "baris": [[_tampil(k, r.get(k)) for k in kolom] for r in rows[:n]],
+        "total": len(rows),
+        "sheet": [{"k": x, "label": dict(SHEET_EKSPOR)[x], "isi": info_sheet.get(x, "")}
+                  for x in sheets],
+    }
+
+
+def _nilai(r, k):
+    v = r.get(k)
+    t = _TIPE.get(k)
+    if t == "ya_tidak":
+        return "Ya" if v else "Tidak"
+    if t in ("uang", "angka"):
+        if v in (None, "", "-"):
+            return None
+        if k == "harga_coret" and not v:
+            return None         # 0 = tidak ada harga coret, bukan "Rp 0"
+        try:
+            return int(v)
+        except (TypeError, ValueError):
+            return mp_harga._int(v) or None
+    if t == "persen":
+        try:
+            return None if v in (None, "", "-") else float(v) / 100
+        except (TypeError, ValueError):
+            return None
+    return "" if v is None else v
+
+
+def _df_harga(rows, kolom):
+    kolom = [k for k in kolom if k in _LABEL] or list(_KOLOM_BAWAAN)
+    data = [[_nilai(r, k) for k in kolom] for r in rows]
+    return pd.DataFrame(data, columns=[_LABEL[k] for k in kolom]), kolom
+
+
+def _df_matriks(rows, metode):
+    toko, baris = _matriks(rows, metode)
+    kolom = ["Produk", "Jumlah Toko"] + toko + [
+        "Termurah", "Median Antar Toko", "Termahal", "Toko Termurah",
+        "Harga Toko Kita", "Selisih Kita vs Median"]
+    data = []
+    for m in baris:
+        data.append([m["produk"], m["n_toko"]]
+                    + [m["toko"].get(t) for t in toko]
+                    + [m["termurah"], m["median"], m["termahal"],
+                       m["toko_termurah"], m["harga_kita"], m["selisih_kita"]])
+    return pd.DataFrame(data, columns=kolom), toko
+
+
+def _df_perubahan(rows):
+    kolom = ["Produk", "Varian", "Toko", "Harga Sebelumnya", "Harga Sekarang",
+             "Perubahan (Rp)", "Perubahan (%)", "Tanggal Sebelumnya", "Link"]
+    data = [[r.get("nama_produk"), r.get("varian_toko") or "", r.get("toko"),
+             r.get("harga_sebelumnya"), r.get("harga"), r.get("perubahan"),
+             (r.get("perubahan_persen") or 0) / 100,
+             r.get("tgl_harga_sebelumnya"), r.get("url")]
+            for r in _perubahan(rows)]
+    return pd.DataFrame(data, columns=kolom)
+
+
+def _tulis_sheet(writer, nama, df, uang=(), persen=(), lebar_maks=45):
+    df.to_excel(writer, index=False, sheet_name=nama)
+    wb, ws = writer.book, writer.sheets[nama]
+    hdr = wb.add_format({"bold": True, "bg_color": "#145A32", "font_color": "white",
+                         "align": "center", "valign": "vcenter", "text_wrap": True})
+    f_uang = wb.add_format({"num_format": "Rp #,##0"})
+    f_persen = wb.add_format({"num_format": "+0.0%;-0.0%;0%"})
+    for ci, col in enumerate(df.columns):
+        ws.write(0, ci, col, hdr)
+        try:
+            w = min(max(df[col].astype(str).map(len).max(), len(str(col))) + 2,
+                    lebar_maks)
+        except Exception:
+            w = 15
+        fmt = f_uang if col in uang else f_persen if col in persen else None
+        ws.set_column(ci, ci, max(w, 10), fmt)
+    ws.freeze_panes(1, 1 if nama == "Matriks" else 0)
+    if len(df):
+        ws.autofilter(0, 0, len(df), max(len(df.columns) - 1, 0))
+    return wb, ws
+
+
+def tulis_xlsx(path, rows, kolom=None, sheets=("harga", "matriks", "perubahan"),
+               metode=mp_harga.METODE_DEFAULT):
+    """Tulis workbook hasil perbandingan. Return jumlah baris sheet pertama.
+
+    Sheet ditulis sesuai URUTAN pilihan user — preset "Perbandingan Ringkas"
+    membuka Matriks lebih dulu karena itu yang pertama dibaca orang.
+    """
+    sheets = [x for x in dict.fromkeys(sheets or []) if x in dict(SHEET_EKSPOR)] or ["harga"]
+    writer = pd.ExcelWriter(str(path), engine="xlsxwriter")
+    n = None
+    for nama in sheets:
+        if nama == "harga":
+            df, kunci = _df_harga(rows, kolom or _KOLOM_BAWAAN)
+            _tulis_sheet(writer, "Harga", df,
+                         uang=[_LABEL[k] for k in kunci if _TIPE[k] == "uang"],
+                         persen=[_LABEL[k] for k in kunci if _TIPE[k] == "persen"])
+        elif nama == "matriks":
+            df, toko = _df_matriks(rows, metode)
+            uang = toko + ["Termurah", "Median Antar Toko", "Termahal",
+                           "Harga Toko Kita", "Selisih Kita vs Median"]
+            wb, ws = _tulis_sheet(writer, "Matriks", df, uang=uang, lebar_maks=30)
+            # Tandai harga toko termurah di tiap baris — itu yang dicari mata.
+            hijau = wb.add_format({"bg_color": "#D5F5E3", "bold": True,
+                                   "num_format": "Rp #,##0"})
+            for ri, nilai in enumerate(df[toko].itertuples(index=False) if toko else []):
+                angka = [v for v in nilai if v is not None and not pd.isna(v)]
+                if len(angka) < 2:
+                    continue
+                for ci, v in enumerate(nilai):
+                    if v is not None and not pd.isna(v) and v == min(angka):
+                        ws.write_number(ri + 1, 2 + ci, int(v), hijau)
+        else:
+            df = _df_perubahan(rows)
+            if not len(df) and len(sheets) > 1:
+                continue        # sheet kosong hanya membingungkan
+            _tulis_sheet(writer, "Perubahan Harga", df,
+                         uang=["Harga Sebelumnya", "Harga Sekarang", "Perubahan (Rp)"],
+                         persen=["Perubahan (%)"])
+        if n is None:
+            n = len(df)
+    writer.close()
+    return n or 0
+
+
+def _berkas_json(filename):
+    return OUTPUT_DIR / (Path(filename).stem + ".json")
+
+
+def _write_excel(all_results, cb, meta=None) -> str:
     OUTPUT_DIR.mkdir(exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     filename = f"pricing_{timestamp}.xlsx"
-    out_path = OUTPUT_DIR / filename
+    meta = dict(meta or {})
+    metode = meta.get("metode") or mp_harga.METODE_DEFAULT
+    tulis_xlsx(OUTPUT_DIR / filename, all_results, metode=metode)
 
-    col_order = ["varian", "platform", "nama_produk", "harga_tampil", "harga_coret",
-                 "toko", "rating", "terjual", "n_pembanding", "median_pasar",
-                 "rekomendasi_harga", "vs_median", "sumber", "url"]
-    df = pd.DataFrame(all_results)
-    cols = [c for c in col_order if c in df.columns]
-    df = df[cols] if cols else df
-
-    writer = pd.ExcelWriter(str(out_path), engine="xlsxwriter")
-    df.to_excel(writer, index=False, sheet_name="Harga")
-    wb, ws = writer.book, writer.sheets["Harga"]
-    hdr = wb.add_format({"bold": True, "bg_color": "#145A32", "font_color": "white", "align": "center"})
-    rec_fmt = wb.add_format({"bg_color": "#D5F5E3", "bold": True})
-    for ci, col in enumerate(cols):
-        ws.write(0, ci, col, hdr)
-        try:
-            w = min(max(df[col].astype(str).map(len).max(), len(col)) + 2, 40)
-        except Exception:
-            w = 15
-        ws.set_column(ci, ci, w)
-    ws.freeze_panes(1, 0)
-
-    if "rekomendasi_harga" in cols:
-        rec_col = cols.index("rekomendasi_harga")
-        for ri in range(len(df)):
-            ws.write(ri + 1, rec_col, df.iloc[ri]["rekomendasi_harga"], rec_fmt)
-
-    writer.close()
+    # Salinan mentah untuk export pilih-kolom: membaca balik Excel yang sudah
+    # diformat akan kehilangan tipe data (angka jadi teks, None jadi "").
+    try:
+        _berkas_json(filename).write_text(json.dumps(
+            {**meta, "filename": filename, "rows": all_results},
+            ensure_ascii=False, default=str), encoding="utf-8")
+    except Exception as e:
+        cb(None, f"⚠ gagal menyimpan salinan data ({type(e).__name__}) — "
+                 f"export pilih kolom memakai isi Excel", 0)
     cb(98, f"File tersimpan: {filename}", len(all_results))
     return filename
+
+
+def pulihkan_riwayat_dari_hasil():
+    """Kembalikan titik harga yang hilang dari riwayat, memakai file hasil run.
+
+    Sebelum riwayat dipisah per jalur, harga API yang SAMA dengan catatan
+    etalase sebelumnya tidak dicatat. Setelah catatan etalase yang keliru
+    dihapus (`db.mp_bersihkan_riwayat_jalur`), hari itu jadi tanpa titik —
+    padahal file hasil run menyimpan harganya. Aman diulang.
+    Return {"file": n, "disisipkan": n}.
+    """
+    selesai = {r.get("run_id"): r.get("finished_at") for r in db.mp_runs_list()}
+    hasil = {"file": 0, "disisipkan": 0}
+    for j in sorted(OUTPUT_DIR.glob("pricing_*.json")):
+        try:
+            data = json.loads(j.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        run_id = data.get("run_id")
+        waktu = selesai.get(run_id) or _waktu_run(run_id)
+        if not waktu:
+            continue
+        hasil["file"] += 1
+        for r in data.get("rows") or []:
+            if not str(r.get("harga") or "").isdigit():
+                continue
+            if db.mp_sisip_snapshot(r.get("product_key"), int(r["harga"]),
+                                    mp_harga._int(r.get("terjual")), run_id, waktu,
+                                    jalur=db.jalur_dari_sumber(r.get("sumber"))):
+                hasil["disisipkan"] += 1
+    return hasil
+
+
+def _waktu_run(run_id):
+    """'20261104_155104' → '2026-11-04 15:51:04' (None bila bentuknya lain)."""
+    try:
+        return datetime.strptime(str(run_id), "%Y%m%d_%H%M%S").strftime("%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return None
+
+
+def baca_hasil(filename) -> dict:
+    """Data satu file hasil: dari salinan JSON, atau dibaca dari Excel lama."""
+    j = _berkas_json(filename)
+    if j.exists():
+        data = json.loads(j.read_text(encoding="utf-8"))
+        # File yang ditulis sebelum perbaikan paginasi bisa berisi baris dobel;
+        # export ulangnya ikut bersih.
+        data["rows"] = mp_api.buang_dobel(data.get("rows") or [])
+        # Kolom perubahan dihitung ulang dari riwayat yang sudah dibersihkan:
+        # file sebelum 4 Nov 2026 menyimpan "+Rp25.000" yang berasal dari
+        # pergantian jalur baca, bukan perubahan harga sungguhan.
+        mulai = _waktu_run(data.get("run_id"))
+        if mulai:
+            try:
+                isi_perubahan(data["rows"], sebelum_run_id=data.get("run_id"),
+                              sebelum_waktu=mulai)
+            except Exception:
+                pass
+        return data
+    xlsx = OUTPUT_DIR / Path(filename).name
+    if not xlsx.exists():
+        raise FileNotFoundError(filename)
+    # File lama (sebelum ada salinan JSON) memakai kunci internal sebagai header.
+    df = pd.read_excel(xlsx, sheet_name=0).fillna("")
+    label_ke_kunci = {l: k for k, l in _LABEL.items()}
+    df.columns = [label_ke_kunci.get(c, c) for c in df.columns]
+    rows = df.to_dict(orient="records")
+    for r in rows:
+        r.setdefault("kelompok", r.get("varian") or r.get("nama_produk"))
+        if "harga" not in r or not isinstance(r.get("harga"), (int, float)):
+            r["harga"] = _parse_price(str(r.get("harga_tampil") or r.get("harga") or ""))
+    return {"filename": Path(filename).name, "rows": mp_api.buang_dobel(rows)}
+
+
+def ekspor(filename, kolom, fmt="xlsx", sheets=None, metode=None,
+           baris="semua", urut="kelompok"):
+    """Export ulang satu hasil dengan kolom, sheet, filter & urutan pilihan user.
+
+    Return (nama_file, jumlah_baris). CSV hanya bisa satu tabel, jadi yang
+    ditulis adalah sheet pertama yang dipilih.
+    """
+    data = baca_hasil(filename)
+    rows = _saring_urut(data.get("rows") or [], baris, urut)
+    if not rows:
+        return None, 0
+    metode = metode or data.get("metode") or mp_harga.METODE_DEFAULT
+    sheets = [s for s in (sheets or ["harga"]) if s in dict(SHEET_EKSPOR)] or ["harga"]
+    OUTPUT_DIR.mkdir(exist_ok=True)
+    dasar = OUTPUT_DIR / f"pricing-export_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    if fmt == "csv":
+        if sheets[0] == "matriks":
+            df, _ = _df_matriks(rows, metode)
+        elif sheets[0] == "perubahan":
+            df = _df_perubahan(rows)
+        else:
+            df, _ = _df_harga(rows, kolom)
+        df.to_csv(f"{dasar}.csv", index=False, encoding="utf-8-sig")
+        return f"{dasar.name}.csv", len(df)
+    n = tulis_xlsx(f"{dasar}.xlsx", rows, kolom=kolom, sheets=sheets, metode=metode)
+    return f"{dasar.name}.xlsx", n
+
+
+def daftar_hasil() -> list:
+    """Riwayat run price comparison untuk menu Hasil Price Comparison."""
+    run_per_file = {}
+    try:
+        for r in db.mp_runs_list():
+            if r.get("filename"):
+                run_per_file[r["filename"]] = r
+    except Exception:
+        pass
+    nama_toko = {s["id"]: s.get("nama") or s.get("username") for s in load_stores()}
+    keluar = []
+    for f in sorted(OUTPUT_DIR.glob("pricing_*.xlsx"),
+                    key=lambda f: f.stat().st_mtime, reverse=True):
+        run = run_per_file.get(f.name) or {}
+        meta = {}
+        j = _berkas_json(f.name)
+        if j.exists():
+            try:
+                with j.open(encoding="utf-8") as fh:
+                    awal = json.load(fh)
+                meta = {k: awal.get(k) for k in ("mode", "keyword", "metode",
+                                                 "store_ids", "baca_varian")}
+                meta["n_baris"] = len(awal.get("rows") or [])
+            except Exception:
+                pass
+        ids = [s for s in str(run.get("store_ids") or ",".join(meta.get("store_ids") or [])
+                              ).split(",") if s]
+        keluar.append({
+            "name": f.name,
+            "date": datetime.fromtimestamp(f.stat().st_mtime).strftime("%d %b %Y %H:%M"),
+            "size": f"{max(f.stat().st_size // 1024, 1)} KB",
+            "mode": run.get("mode") or meta.get("mode") or "",
+            "keyword": run.get("kueri") or meta.get("keyword") or "",
+            "toko": [nama_toko.get(i, i) for i in ids],
+            "total": run.get("total") or meta.get("n_baris") or 0,
+            "metode": mp_harga.METODE_MEDIAN.get(meta.get("metode") or "", ""),
+            "varian": bool(meta.get("baca_varian")),
+            "run_id": run.get("run_id") or "",
+        })
+    return keluar
+
+
+def hapus_hasil(filename) -> bool:
+    """Hapus file hasil + salinan JSON-nya. Data harga di DB tidak disentuh."""
+    nama = Path(filename).name
+    if not nama.startswith("pricing_") or not nama.endswith(".xlsx"):
+        return False
+    terhapus = False
+    for f in (OUTPUT_DIR / nama, _berkas_json(nama)):
+        if f.exists():
+            f.unlink()
+            terhapus = True
+    return terhapus
 
 
 # ─── Main async ───────────────────────────────────────────────────────────────
@@ -955,6 +1621,11 @@ async def _async_main(params, cb, should_stop=None):
     engine = params.get("engine", "camoufox")
     manual = (engine == "my_chrome")  # captcha bisa diselesaikan manual di jendela Chrome
     proxy = _build_proxy(params)
+    metode = params.get("metode_median") or mp_harga.METODE_DEFAULT
+    if metode not in mp_harga.METODE_MEDIAN:
+        metode = mp_harga.METODE_DEFAULT
+    # Varian hanya dibaca bila diminta: satu produk = satu halaman tambahan.
+    baca_varian = bool(params.get("baca_varian", mode == "keyword_toko"))
 
     if engine == "my_chrome":
         cb(2, "🔗 Engine: Chrome Anda (sesi login)", 0)
@@ -989,6 +1660,17 @@ async def _async_main(params, cb, should_stop=None):
         # request kumulatif, jadi memberi tiap toko Pacer sendiri justru menghapus
         # gunanya. Selama ini web app memanggil panen_toko tanpa pacer sama sekali.
         pacer = mp_session.Pacer()
+        # Leksikon dibangun SEKALI per run — membacanya dari DB untuk tiap toko
+        # hanya memperlambat tanpa mengubah hasil.
+        lex = None
+        if is_kw:
+            try:
+                lex = mp_lexicon.bangun_dari_db()
+            except Exception:
+                lex = mp_lexicon.Lexicon()
+        if baca_varian:
+            cb(6, f"Varian produk ikut dibaca (maks {mp_varian.MAKS_PRODUK} produk "
+                  f"per toko) — lebih lambat, tapi 8GB/16GB terpisah harganya", 0)
 
         async with _browser_session(headless, proxy, cb, engine) as page:
             total = len(selected)
@@ -1005,7 +1687,7 @@ async def _async_main(params, cb, should_stop=None):
                 res, sebab = await _scrape_store(
                     page, store, max_results, cb, base, manual,
                     keyword=(keyword if is_kw else ""), berhenti=should_stop,
-                    pacer=pacer, run_id=run_id)
+                    pacer=pacer, run_id=run_id, lex=lex, baca_varian=baca_varian)
                 all_results.extend(res)
                 if sebab:
                     sebab_per_toko.append((store.get("nama") or store.get("id"), sebab))
@@ -1051,9 +1733,18 @@ async def _async_main(params, cb, should_stop=None):
             pass
         return _lapor_nol(sebab_per_toko, cb)
 
-    cb(96, f"Total {len(all_results)} produk. Menyusun perbandingan harga...", len(all_results))
-    all_results = _build_comparison(all_results)
-    berkas = _write_excel(all_results, cb)
+    cb(96, f"Total {len(all_results)} produk. Menyusun perbandingan harga "
+           f"({mp_harga.METODE_MEDIAN[metode].lower()})...", len(all_results))
+    all_results = mp_api.buang_dobel(all_results)
+    all_results = _build_comparison(all_results, metode=metode, run_id=run_id)
+    n_toko = len({r.get("store_id") or r.get("toko") for r in all_results})
+    n_berubah = len(_perubahan(all_results))
+    if n_berubah:
+        cb(97, f"📈 {n_berubah} harga berubah sejak panen sebelumnya — lihat sheet "
+               f"'Perubahan Harga'", len(all_results))
+    berkas = _write_excel(all_results, cb, meta={
+        "run_id": run_id, "mode": mode, "keyword": keyword, "metode": metode,
+        "store_ids": store_ids, "baca_varian": baca_varian, "n_toko": n_toko})
     try:
         db.mp_run_finish(run_id, total=len(all_results), filename=berkas or "")
     except Exception:
@@ -1072,7 +1763,8 @@ def run_price_comparison(params: dict, callback, should_stop=None) -> str:
 # ─── Cek Harga: tanya DB, bukan buka browser ──────────────────────────────────
 
 def cek_harga(kueri, store_ids=None, modal=None, kunci=None,
-              fee_persen=None, biaya_tetap=None, margin_target=None) -> dict:
+              fee_persen=None, biaya_tetap=None, margin_target=None,
+              metode=None) -> dict:
     """Jawab "harga saya baiknya pasang berapa?" dari data yang SUDAH dipanen.
 
     Sengaja tidak menyentuh browser sama sekali. Mengubah modal atau persentase
@@ -1089,6 +1781,13 @@ def cek_harga(kueri, store_ids=None, modal=None, kunci=None,
         return {"ok": False, "error":
                 "Belum ada produk tersimpan. Jalankan scraping toko dulu "
                 "(mode Toko), lalu kembali ke sini."}
+    # Listing yang sudah dipecah per varian tidak boleh ikut lagi sebagai baris
+    # induk — harganya cuma salinan salah satu varian.
+    induk = {p.get("parent_key") for p in produk if p.get("parent_key")}
+    if induk:
+        produk = [p for p in produk if p.get("product_key") not in induk]
+    produk = mp_api.buang_dobel(produk)
+    metode = metode if metode in mp_harga.METODE_MEDIAN else mp_harga.METODE_DEFAULT
 
     lex = mp_lexicon.bangun_dari_db(store_ids=store_ids or None)
     grup = mp_match.cari_dan_kelompokkan(kueri, produk, lex)
@@ -1120,7 +1819,23 @@ def cek_harga(kueri, store_ids=None, modal=None, kunci=None,
                     break
 
     hasil = mp_harga.analisa(terpilih, modal=modal, fee_persen=fee,
-                             biaya_tetap=tetap, margin_target=margin)
+                             biaya_tetap=tetap, margin_target=margin,
+                             metode=metode)
+    hasil["metode"] = metode
+    hasil["metode_label"] = mp_harga.METODE_MEDIAN[metode]
+
+    # Riwayat: harga snapshot sebelum yang terakhir, untuk badge naik/turun.
+    try:
+        kunci_baris = [b.get("product_key") for b in terpilih["baris"]]
+        semua_riwayat = db.mp_riwayat_banyak(kunci_baris, per_produk=2)
+    except Exception:
+        semua_riwayat = {}
+    for b in terpilih["baris"]:
+        r = semua_riwayat.get(b.get("product_key")) or []
+        if len(r) >= 2 and r[1]["harga"]:
+            b["harga_sebelumnya"] = r[1]["harga"]
+            b["perubahan"] = int(r[0]["harga"]) - int(r[1]["harga"])
+            b["tgl_harga_sebelumnya"] = r[1]["captured_at"]
     hasil["ok"] = True
     hasil["kueri"] = kueri
     hasil["kunci"] = terpilih["kunci"]

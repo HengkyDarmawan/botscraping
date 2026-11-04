@@ -94,6 +94,37 @@ async def pastikan_origin(page, platform, cb=None):
         return False
 
 
+async def _fetch_luar_halaman(page, url, headers, body, method):
+    """fetch lewat `page.context.request`. Bentuk hasil sama dengan _JS_FETCH.
+
+    Return None bila context tidak punya `request` (versi Playwright lama).
+    """
+    req = getattr(page.context, "request", None)
+    if req is None:
+        return None
+    asal = ""
+    try:
+        from urllib.parse import urlparse
+        u = urlparse(page.url or "")
+        if u.scheme and u.netloc:
+            asal = f"{u.scheme}://{u.netloc}"
+    except Exception:
+        pass
+    h = {"x-requested-with": "XMLHttpRequest", **(headers or {})}
+    if asal:
+        h.setdefault("origin", asal)
+        h.setdefault("referer", page.url)
+    try:
+        r = await req.fetch(url, method=method or "GET", headers=h,
+                            data=body if body else None, timeout=30_000)
+        teks = await r.text()
+        return {"ok": r.ok, "status": r.status, "url": r.url,
+                "text": teks[:3000000], "jalur": "context"}
+    except Exception as e:
+        return {"ok": False, "status": 0, "text": "",
+                "error": f"context.request: {type(e).__name__}: {e}"}
+
+
 async def fetch_json(page, url, *, headers=None, body=None, method="GET"):
     """Ambil JSON lewat fetch() di dalam halaman yang sudah login.
 
@@ -106,10 +137,20 @@ async def fetch_json(page, url, *, headers=None, body=None, method="GET"):
     except Exception as e:
         return None, f"evaluate gagal: {type(e).__name__}: {e}"
 
+    if not res.get("ok") and res.get("status") == 0:
+        # Status 0 = fetch() tidak pernah sampai: CORS/preflight ditolak. Di
+        # Camoufox (Firefox) ini yang membuat GraphQL Tokopedia selalu gagal
+        # dengan "NetworkError when attempting to fetch resource". Ulangi lewat
+        # APIRequestContext Playwright — cookie context ikut terkirim, tapi
+        # request lahir di luar halaman sehingga aturan CORS tidak berlaku.
+        cadangan = await _fetch_luar_halaman(page, url, headers, body, method)
+        if cadangan is not None:
+            res = cadangan
+
     if not res.get("ok"):
         status = res.get("status")
         extra = res.get("error") or ""
-        if status == 0 and "Failed to fetch" in extra:
+        if status == 0 and ("Failed to fetch" in extra or "NetworkError" in extra):
             extra += " (biasanya origin salah atau diblokir CORS)"
         return None, (f"HTTP {status} {extra}".strip() or "fetch gagal")
 

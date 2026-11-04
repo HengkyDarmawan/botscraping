@@ -17,6 +17,13 @@ function rupiah(n) {
   return 'Rp ' + Math.round(n).toLocaleString('id-ID');
 }
 
+function bacaLokal(k, awal) {
+  try { const v = localStorage.getItem('pricing:' + k); return v === null ? awal : v; } catch (e) { return awal; }
+}
+function tulisLokal(k, v) {
+  try { localStorage.setItem('pricing:' + k, v); } catch (e) { /* abaikan */ }
+}
+
 function angkaDari(id) {
   const v = (document.getElementById(id).value || '').replace(/[^\d,.-]/g, '')
     .replace(/\./g, '').replace(',', '.');
@@ -30,7 +37,24 @@ function switchMode(mode) {
   document.getElementById('sectionProduk').style.display = mode === 'produk' ? 'block' : 'none';
   document.getElementById('sectionToko').style.display = showStores ? 'block' : 'none';
   document.getElementById('sectionKwToko').style.display = mode === 'keyword_toko' ? 'block' : 'none';
+  document.getElementById('sectionVarian').style.display = showStores ? 'block' : 'none';
+  // Varian default aktif untuk Keyword + Toko (produknya sedikit & spesifik),
+  // nonaktif untuk Pilih Toko (bisa ratusan produk = ratusan halaman).
+  const cb = document.getElementById('bacaVarian');
+  if (cb) cb.checked = bacaLokal('varian:' + mode, mode === 'keyword_toko' ? '1' : '0') === '1';
   if (showStores) loadStores();
+}
+
+/* ── Metode median (dua select disinkronkan) ── */
+
+function metodeMedian() {
+  const el = document.querySelector('.metode-median');
+  return el ? el.value : 'termurah';
+}
+
+function setMetode(v) {
+  document.querySelectorAll('.metode-median').forEach(el => { el.value = v; });
+  tulisLokal('metode', v);
 }
 
 function toggleProxy(cb) {
@@ -66,8 +90,11 @@ function checkChromeStatus() {
 /* ── Database toko ── */
 
 let STORES = [];
+// Centang toko bertahan walau daftar dimuat ulang (setelah edit/tandai milik).
+let TERCENTANG = new Set();
 
 function loadStores() {
+  TERCENTANG = new Set(Array.from(document.querySelectorAll('.store-cb:checked')).map(c => c.value));
   fetch('/pricing/stores').then(r => r.json()).then(data => {
     STORES = data.stores || [];
     const el = document.getElementById('storeList');
@@ -89,20 +116,82 @@ function loadStores() {
         const badge = own
           ? '<span class="badge bg-primary ms-1" style="font-size:.6rem">TOKO SAYA</span>'
           : '<span class="badge bg-light text-muted ms-1" style="font-size:.6rem">pesaing</span>';
-        html += `<div class="form-check d-flex align-items-center">
-          <input class="form-check-input store-cb" type="checkbox" value="${s.id}" id="cb_${s.id}">
-          <label class="form-check-label flex-grow-1 ms-1" for="cb_${s.id}">${escapeHtml(s.nama)}
-            <a href="${s.url}" target="_blank" class="text-muted ms-1" style="font-size:.7rem">↗</a></label>
-          <button class="btn btn-sm py-0 px-1 border-0" type="button"
-                  title="Klik untuk menandai toko sendiri / pesaing"
-                  onclick="toggleOwn('${s.id}', ${own ? 0 : 1})">${badge}</button>
-          <button class="btn btn-sm text-danger py-0 px-1" type="button" title="Hapus"
-                  onclick="delStore('${s.id}')"><i class="bi bi-trash"></i></button>
+        const galat = s.last_error
+          ? `<i class="bi bi-exclamation-triangle-fill text-warning ms-1" style="font-size:.75rem"
+               title="Panen terakhir gagal: ${escapeHtml(s.last_error.slice(0, 300))}"></i>` : '';
+        const dicentang = TERCENTANG.has(s.id) ? 'checked' : '';
+        html += `<div class="store-row" data-id="${escapeHtml(s.id)}">
+          <div class="form-check d-flex align-items-center">
+            <input class="form-check-input store-cb" type="checkbox" value="${escapeHtml(s.id)}" id="cb_${escapeHtml(s.id)}" ${dicentang}>
+            <label class="form-check-label flex-grow-1 ms-1" for="cb_${escapeHtml(s.id)}">${escapeHtml(s.nama)}
+              <a href="${escapeHtml(s.url)}" target="_blank" rel="noopener" class="text-muted ms-1" style="font-size:.7rem">↗</a>${galat}</label>
+            <button class="btn btn-sm py-0 px-1 border-0" type="button"
+                    title="Klik untuk menandai toko sendiri / pesaing"
+                    onclick="toggleOwn('${s.id}', ${own ? 0 : 1})">${badge}</button>
+            <button class="btn btn-sm text-primary py-0 px-1" type="button" title="Edit toko"
+                    onclick="editStore('${s.id}')"><i class="bi bi-pencil"></i></button>
+            <button class="btn btn-sm text-danger py-0 px-1" type="button" title="Hapus"
+                    onclick="delStore('${s.id}')"><i class="bi bi-trash"></i></button>
+          </div>
+          <div class="store-edit"></div>
         </div>`;
       });
     });
     el.innerHTML = html;
   });
+}
+
+function editStore(id) {
+  const s = STORES.find(x => x.id === id);
+  const row = document.querySelector(`.store-row[data-id="${CSS.escape(id)}"] .store-edit`);
+  if (!s || !row) return;
+  if (row.innerHTML) { row.innerHTML = ''; return; }   // klik lagi = tutup
+  row.innerHTML = `<div class="p-2 bg-light rounded my-1 border">
+      <div class="row g-1 mb-1">
+        <div class="col-4">
+          <select class="form-select form-select-sm ed-platform">
+            <option value="tokopedia" ${s.platform === 'tokopedia' ? 'selected' : ''}>Tokopedia</option>
+            <option value="shopee" ${s.platform === 'shopee' ? 'selected' : ''}>Shopee</option>
+          </select>
+        </div>
+        <div class="col-8"><input type="text" class="form-control form-control-sm ed-nama"
+             placeholder="Nama toko" value="${escapeHtml(s.nama || '')}"></div>
+      </div>
+      <input type="text" class="form-control form-control-sm mb-1 ed-url"
+             placeholder="URL / username toko" value="${escapeHtml(s.url || '')}">
+      <div class="form-check form-switch mb-1">
+        <input class="form-check-input ed-own" type="checkbox" id="edOwn_${escapeHtml(id)}" ${s.is_own ? 'checked' : ''}>
+        <label class="form-check-label small" for="edOwn_${escapeHtml(id)}">Toko saya sendiri</label>
+      </div>
+      <div class="small text-muted mb-1" style="font-size:.7rem">Mengganti URL membuat toko di-resolve ulang
+        saat panen berikutnya. Produk & riwayat harga yang sudah tersimpan tetap ada.</div>
+      <div class="d-flex gap-1">
+        <button class="btn btn-sm btn-primary flex-grow-1" type="button" onclick="simpanEdit('${id}')">
+          <i class="bi bi-save me-1"></i>Simpan</button>
+        <button class="btn btn-sm btn-outline-secondary" type="button" onclick="editStore('${id}')">Batal</button>
+      </div>
+      <div class="ed-status small mt-1"></div>
+    </div>`;
+}
+
+function simpanEdit(id) {
+  const box = document.querySelector(`.store-row[data-id="${CSS.escape(id)}"] .store-edit`);
+  if (!box) return;
+  const st = box.querySelector('.ed-status');
+  const body = {
+    id: id,
+    platform: box.querySelector('.ed-platform').value,
+    nama: box.querySelector('.ed-nama').value.trim(),
+    url: box.querySelector('.ed-url').value.trim(),
+    is_own: box.querySelector('.ed-own').checked,
+  };
+  if (!body.url) { st.innerHTML = '<span class="text-danger">URL / username wajib diisi.</span>'; return; }
+  fetch('/pricing/stores/update', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  }).then(r => r.json()).then(d => {
+    if (!d.ok) { st.innerHTML = `<span class="text-danger">${escapeHtml(d.error || 'Gagal')}</span>`; return; }
+    loadStores();
+  }).catch(() => { st.innerHTML = '<span class="text-danger">Tidak bisa menghubungi server.</span>'; });
 }
 
 function toggleOwn(id, isOwn) {
@@ -155,6 +244,7 @@ function runPricing() {
     proxy_server: document.getElementById('proxyServer').value.trim(),
     proxy_username: document.getElementById('proxyUser').value.trim(),
     proxy_password: document.getElementById('proxyPass').value.trim(),
+    metode_median: metodeMedian(),
   };
 
   if (mode === 'produk') {
@@ -178,6 +268,7 @@ function runPricing() {
     const ids = Array.from(document.querySelectorAll('.store-cb:checked')).map(c => c.value);
     if (!ids.length) { alert('Pilih minimal satu toko.'); return; }
     params.store_ids = ids;
+    params.baca_varian = document.getElementById('bacaVarian').checked;
     if (mode === 'keyword_toko') {
       const kw = document.getElementById('kwToko').value.trim();
       if (!kw) { alert('Masukkan keyword produk terlebih dahulu.'); return; }
@@ -185,7 +276,40 @@ function runPricing() {
     }
   }
 
-  startJob('/pricing/run', params, muatStatData);
+  HASIL_TERAKHIR = null;
+  startJob('/pricing/run', params, function (d) {
+    if (d && d.filename) HASIL_TERAKHIR = d.filename;
+    muatStatData();
+  });
+}
+
+/* ── Download: popup pilih kolom ── */
+
+let HASIL_TERAKHIR = null;
+
+function bukaDownloadFile(filename) {
+  if (typeof ExportPicker === 'undefined') { window.location = '/download/' + filename; return; }
+  ExportPicker.buka({
+    kunci: 'pricing-v2',
+    judul: 'Download hasil perbandingan',
+    katalogUrl: '/pricing/export/kolom',
+    exportUrl: '/pricing/export',
+    pratinjauUrl: '/pricing/export/pratinjau',
+    syarat: false,
+    payload: () => ({ filename: filename, metode: metodeMedian() }),
+    info: () => `File hasil: <strong>${escapeHtml(filename)}</strong>. Pilih salah satu kartu di bawah
+      (⭐ = paling enak dibaca), lihat pratinjaunya, lalu Export. Median dihitung antar toko
+      (${metodeMedian() === 'termurah' ? 'harga termurah tiap toko' : 'median listing tiap toko'}).`,
+  });
+}
+
+function bukaDownload(ev) {
+  const href = (ev.currentTarget && ev.currentTarget.getAttribute('href')) || '';
+  const nama = HASIL_TERAKHIR || decodeURIComponent(href.replace(/^.*\/download\//, ''));
+  if (!nama || nama === '#') return true;
+  ev.preventDefault();
+  bukaDownloadFile(nama);
+  return false;
 }
 
 /* ── Cek Harga ── */
@@ -245,12 +369,50 @@ function cekHarga(kunci) {
       kueri: kueri,
       kunci: CEK_KUNCI,
       modal: angkaDari('cekModal'),
+      metode: metodeMedian(),
       fee_persen: angkaDari('cekFee'),
       biaya_tetap: angkaDari('cekTetap'),
       margin_target: angkaDari('cekMargin'),
     })
   }).then(r => r.json()).then(renderCek)
     .catch(e => { hasil.innerHTML = `<div class="text-danger small">Gagal: ${escapeHtml(String(e))}</div>`; });
+}
+
+function cekHargaUlang() {
+  // Dipanggil saat metode median diganti dari panel Cek Harga: hitung ulang
+  // dari DB, tanpa membuka browser.
+  if (document.getElementById('cekKueri').value.trim() && document.getElementById('cekHasil').innerHTML)
+    cekHarga(CEK_KUNCI);
+}
+
+function badgePerubahan(r) {
+  if (!r.perubahan) return '';
+  const naik = r.perubahan > 0;
+  const tgl = r.tgl_harga_sebelumnya ? ` (sebelumnya ${rupiah(r.harga_sebelumnya)}, ${r.tgl_harga_sebelumnya.slice(0, 10)})` : '';
+  return `<span class="badge ${naik ? 'bg-danger-subtle text-danger-emphasis' : 'bg-success-subtle text-success-emphasis'} ms-1"
+            title="${naik ? 'Naik' : 'Turun'} ${rupiah(Math.abs(r.perubahan))}${escapeHtml(tgl)}">
+            ${naik ? '▲' : '▼'} ${rupiah(Math.abs(r.perubahan)).replace('Rp ', '')}</span>`;
+}
+
+function lihatRiwayat(btn, key) {
+  const tr = btn.closest('tr');
+  const lanjut = tr.nextElementSibling;
+  if (lanjut && lanjut.classList.contains('riwayat-row')) { lanjut.remove(); return; }
+  const baris = document.createElement('tr');
+  baris.className = 'riwayat-row';
+  baris.innerHTML = '<td colspan="5" class="bg-light small text-muted">Memuat riwayat...</td>';
+  tr.after(baris);
+  fetch('/pricing/riwayat?product_key=' + encodeURIComponent(key)).then(r => r.json()).then(d => {
+    const r = (d.riwayat || []);
+    if (!r.length) { baris.firstChild.textContent = 'Belum ada riwayat harga.'; return; }
+    baris.firstChild.innerHTML = '<div class="fw-bold mb-1">Riwayat harga (dicatat saat berubah)</div>'
+      + '<div class="d-flex flex-wrap gap-2">' + r.slice(0, 12).map((x, i) => {
+        const sebelum = r[i + 1];
+        const arah = sebelum ? (x.harga > sebelum.harga ? '▲' : x.harga < sebelum.harga ? '▼' : '') : '';
+        return `<span class="border rounded px-2 py-1 bg-white">${escapeHtml((x.captured_at || '').slice(0, 16))}
+                <strong class="ms-1">${rupiah(x.harga)}</strong> ${arah}</span>`;
+      }).join('') + '</div>';
+  }).catch(() => { baris.firstChild.textContent = 'Gagal memuat riwayat.'; });
 }
 
 function renderCek(d) {
@@ -303,8 +465,9 @@ function renderCek(d) {
 
   // ── Stat tiles ──
   h += '<div class="row g-2 mb-3">';
-  [['Termurah', s.min, 'success'], ['Median', s.median, 'primary'],
-   ['Termahal', s.maks, 'secondary'], ['Pembanding', s.n + ' toko', 'dark']
+  [['Termurah', s.min, 'success'], ['Median antar toko', s.median, 'primary'],
+   ['Termahal', s.maks, 'secondary'],
+   ['Pembanding', s.n + ' toko' + (s.n_listing && s.n_listing !== s.n ? ` · ${s.n_listing} listing` : ''), 'dark']
   ].forEach(([label, nilai, warna]) => {
     const teks = (typeof nilai === 'number') ? rupiah(nilai) : nilai;
     h += `<div class="col-3"><div class="stat-card border-${warna}" style="border-left:4px solid">
@@ -313,6 +476,14 @@ function renderCek(d) {
           </div></div>`;
   });
   h += '</div>';
+
+  // ── Harga wakil tiap toko (dasar median) ──
+  if (s.per_toko && s.per_toko.length) {
+    h += `<div class="small mb-2"><span class="text-muted">Harga tiap toko
+      (${escapeHtml(d.metode_label || '')}):</span> ` + s.per_toko.map(t =>
+        `<span class="badge bg-light text-dark border ms-1">${escapeHtml(t.toko || '')}
+           <strong>${rupiah(t.harga)}</strong>${t.harga === s.median ? ' · median' : ''}</span>`).join('') + '</div>';
+  }
 
   // ── Status per toko ──
   // "Toko ini tidak menjualnya" itu jawaban yang sah, tapi hanya kalau
@@ -409,12 +580,15 @@ function renderCek(d) {
   const semua = (d.milik || []).concat(d.rival || []);
   semua.sort((a, b) => (a.harga || 0) - (b.harga || 0));
   semua.forEach(r => {
+    const key = (r.product_key || '').replace(/'/g, "\\'");
     h += `<tr class="${r.is_own ? 'table-info' : ''}">
       <td>${escapeHtml(r.toko || r.store_id || '-')}${r.is_own ? ' <span class="badge bg-primary" style="font-size:.55rem">KITA</span>' : ''}</td>
-      <td class="text-truncate" style="max-width:260px" title="${escapeHtml(r.nama_produk || '')}">${escapeHtml(r.nama_produk || '')}</td>
-      <td class="text-end fw-bold">${rupiah(r.harga)}</td>
+      <td class="text-truncate" style="max-width:260px" title="${escapeHtml(r.nama_produk || '')}">${escapeHtml(r.nama_produk || '')}
+        ${r.varian_toko ? `<span class="badge bg-secondary-subtle text-secondary-emphasis ms-1">${escapeHtml(r.varian_toko)}</span>` : ''}</td>
+      <td class="text-end fw-bold text-nowrap">${rupiah(r.harga)}${badgePerubahan(r)}</td>
       <td class="text-end text-muted">${escapeHtml(String(r.terjual ?? '-'))}</td>
-      <td>${r.url ? `<a href="${r.url}" target="_blank" class="text-muted">↗</a>` : ''}</td>
+      <td class="text-nowrap">${r.product_key ? `<a href="#" class="text-muted me-1" title="Riwayat harga"
+            onclick="lihatRiwayat(this, '${key}'); return false;"><i class="bi bi-clock-history"></i></a>` : ''}${r.url ? `<a href="${escapeHtml(r.url)}" target="_blank" rel="noopener" class="text-muted">↗</a>` : ''}</td>
     </tr>`;
   });
   h += '</tbody></table></div>';
@@ -431,6 +605,14 @@ document.addEventListener('DOMContentLoaded', function () {
       document.getElementById('customUrlSection').style.display = this.checked ? 'block' : 'none';
     });
   }
+  setMetode(bacaLokal('metode', 'termurah'));
+  document.querySelectorAll('.metode-median').forEach(el =>
+    el.addEventListener('change', () => setMetode(el.value)));
+  const varian = document.getElementById('bacaVarian');
+  if (varian) varian.addEventListener('change', () => {
+    const mode = document.querySelector('input[name="mode"]:checked').value;
+    tulisLokal('varian:' + mode, varian.checked ? '1' : '0');
+  });
   loadStores();
   muatStatData();
 });

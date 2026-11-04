@@ -118,21 +118,69 @@ def _persentil(terurut, q):
 
 # ─── Statistik pasar ──────────────────────────────────────────────────────────
 
-def statistik_pasar(baris_rival) -> dict:
-    """Statistik harga dari baris kompetitor, setelah pencilan dipangkas."""
-    harga_mentah = [_int(b.get("harga")) for b in baris_rival
-                    if _int(b.get("harga")) > 0 and b.get("sumber") != "ai"]
-    dipakai, dibuang = mp_common.pangkas_pencilan(harga_mentah)
+# Cara mewakili satu toko yang punya beberapa listing untuk produk yang sama.
+METODE_MEDIAN = {
+    "termurah": "Termurah per toko",
+    "median_toko": "Median per toko",
+}
+METODE_DEFAULT = "termurah"
+
+
+def _metode(metode):
+    return metode if metode in METODE_MEDIAN else METODE_DEFAULT
+
+
+def harga_per_toko(baris, metode=METODE_DEFAULT) -> dict:
+    """{store_id: harga wakil toko}. Pencilan dipangkas PER TOKO dulu.
+
+    Median pasar harus membandingkan TOKO, bukan listing: toko yang memasang
+    sepuluh listing serupa tidak boleh bersuara sepuluh kali lipat. Jadi tiap
+    toko diwakili satu harga — termurahnya (yang dilihat pembeli) atau median
+    listingnya sendiri (tahan terhadap listing umpan yang sangat murah).
+    """
+    metode = _metode(metode)
+    per_toko = {}
+    for b in baris or []:
+        h = _int(b.get("harga"))
+        if h <= 0 or b.get("sumber") == "ai":
+            continue
+        kunci = b.get("store_id") or b.get("toko") or "?"
+        per_toko.setdefault(kunci, []).append(h)
+    wakil = {}
+    for kunci, daftar in per_toko.items():
+        dipakai, _ = mp_common.pangkas_pencilan(daftar)
+        dipakai = sorted(dipakai or daftar)
+        wakil[kunci] = (dipakai[0] if metode == "termurah"
+                        else int(statistics.median(dipakai)))
+    return wakil
+
+
+def statistik_pasar(baris_rival, metode=METODE_DEFAULT) -> dict:
+    """Statistik harga ANTAR TOKO kompetitor, setelah pencilan dipangkas.
+
+    `n` adalah jumlah toko, bukan jumlah listing — `n_listing` menyimpan yang
+    terakhir untuk ditampilkan.
+    """
+    metode = _metode(metode)
+    n_listing = sum(1 for b in baris_rival
+                    if _int(b.get("harga")) > 0 and b.get("sumber") != "ai")
+    wakil = harga_per_toko(baris_rival, metode)
+    dipakai, dibuang = mp_common.pangkas_pencilan(list(wakil.values()))
     dipakai = sorted(dipakai)
     if not dipakai:
-        return {"n": 0, "n_pencilan": len(dibuang)}
+        return {"n": 0, "n_listing": n_listing, "n_pencilan": len(dibuang),
+                "metode": metode}
 
     p25 = _persentil(dipakai, 0.25)
     p75 = _persentil(dipakai, 0.75)
     return {
         "n": len(dipakai),
+        "n_listing": n_listing,
         "n_pencilan": len(dibuang),
         "pencilan": dibuang,
+        "metode": metode,
+        "metode_label": METODE_MEDIAN[metode],
+        "per_toko": wakil,
         "min": dipakai[0],
         "p25": p25,
         "median": int(statistics.median(dipakai)),
@@ -148,23 +196,28 @@ def _keyakinan(stat) -> dict:
     if n == 0:
         return {"tingkat": "KOSONG",
                 "alasan": "Tidak ada harga pembanding sama sekali."}
+    if n == 1:
+        return {"tingkat": "LEMAH",
+                "alasan": "Hanya 1 toko pembanding — median belum bisa "
+                          "membandingkan antar toko."}
     if n < 3:
         return {"tingkat": "LEMAH",
-                "alasan": f"Hanya {n} harga pembanding — belum cukup untuk "
+                "alasan": f"Hanya {n} toko pembanding — belum cukup untuk "
                           f"menyimpulkan harga pasar."}
     if stat.get("sebaran", 0) > SEBARAN_LEBAR:
         return {"tingkat": "SEBARAN LEBAR",
-                "alasan": f"Harga pembanding terpaut {stat['sebaran']}× "
+                "alasan": f"Harga antar toko terpaut {stat['sebaran']}× "
                           f"(p25 ke p75) — kemungkinan sebagian kandidat bukan "
                           f"produk yang sama. Periksa daftar di bawah."}
     return {"tingkat": "BAIK",
-            "alasan": f"{n} harga pembanding dengan sebaran wajar."}
+            "alasan": f"{n} toko pembanding ({stat.get('n_listing', n)} listing) "
+                      f"dengan sebaran wajar."}
 
 
 # ─── Analisis lengkap ─────────────────────────────────────────────────────────
 
 def analisa(grup, modal=None, fee_persen=0.0, biaya_tetap=0,
-            margin_target=MARGIN_MIN) -> dict:
+            margin_target=MARGIN_MIN, metode=METODE_DEFAULT) -> dict:
     """Analisis harga satu grup produk hasil `mp_match.kelompokkan`.
 
     `modal` boleh None — itu jalur utamanya, bukan pengecualian.
@@ -174,7 +227,7 @@ def analisa(grup, modal=None, fee_persen=0.0, biaya_tetap=0,
     rival = [b for b in baris if not b.get("is_own")]
     milik = [b for b in baris if b.get("is_own")]
 
-    stat = statistik_pasar(rival)
+    stat = statistik_pasar(rival, metode)
     hasil = {
         "label": grup.get("label") if isinstance(grup, dict) else "",
         "statistik": stat,
@@ -263,7 +316,8 @@ def analisa(grup, modal=None, fee_persen=0.0, biaya_tetap=0,
                 posisi = "WAJAR"
             else:
                 posisi = "MAHAL"
-            lebih_murah = sum(1 for h in [_int(b.get("harga")) for b in rival]
+            # Peringkat antar TOKO juga, sama seperti mediannya.
+            lebih_murah = sum(1 for h in (stat.get("per_toko") or {}).values()
                               if 0 < h < kita)
             hasil["posisi"] = posisi
             hasil["peringkat"] = f"{lebih_murah + 1} dari {stat['n'] + 1} termurah"
@@ -322,8 +376,9 @@ def analisa(grup, modal=None, fee_persen=0.0, biaya_tetap=0,
 
     if stat.get("n_pencilan"):
         hasil["catatan"].append(
-            f"{stat['n_pencilan']} harga dibuang dari perhitungan karena terlalu "
-            f"jauh dari median (biasanya aksesori, bundling, atau harga cicilan).")
+            f"{stat['n_pencilan']} harga toko dibuang dari perhitungan karena "
+            f"terlalu jauh dari median (biasanya aksesori, bundling, atau harga "
+            f"cicilan).")
 
     return hasil
 
@@ -333,7 +388,7 @@ def ringkas_kalimat(hasil) -> list:
     if not hasil or not hasil.get("statistik", {}).get("n"):
         return hasil.get("catatan", ["Belum ada data pembanding."]) if hasil else []
     s = hasil["statistik"]
-    b = [f"{hasil.get('label') or 'Produk ini'}: {s['n']} harga pembanding, "
+    b = [f"{hasil.get('label') or 'Produk ini'}: {s['n']} toko pembanding, "
          f"{format_harga(s['min'])} – {format_harga(s['maks'])}, "
          f"median {format_harga(s['median'])}."]
     if hasil.get("harga_kita"):

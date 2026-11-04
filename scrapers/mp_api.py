@@ -179,7 +179,7 @@ def periksa_skala(rows, cb=None):
 async def shopee_produk_toko(page, shop_id, *, maks=60, per_halaman=30,
                              pacer=None, cb=None, berhenti=None):
     """Paginasi produk satu toko Shopee lewat API."""
-    rows, offset = [], 0
+    rows, offset, terlihat = [], 0, set()
     while len(rows) < maks:
         if berhenti and berhenti():
             break
@@ -208,7 +208,8 @@ async def shopee_produk_toko(page, shop_id, *, maks=60, per_halaman=30,
 
         for it in items:
             rec = _shopee_normalisasi(it, shop_id)
-            if rec and rec["nama_produk"]:
+            if rec and rec["nama_produk"] and rec["product_key"] not in terlihat:
+                terlihat.add(rec["product_key"])
                 rows.append(rec)
         if pacer:
             pacer.sukses()
@@ -229,7 +230,7 @@ async def shopee_cari_di_toko(page, shop_id, keyword, *, maks=60,
     Menggantikan perilaku lama yang cuma membuka halaman toko lalu menyaring
     kartu yang kebetulan ter-render — praktis acak untuk toko besar.
     """
-    rows, offset = [], 0
+    rows, offset, terlihat = [], 0, set()
     q = urllib.parse.quote_plus(keyword)
     while len(rows) < maks:
         if berhenti and berhenti():
@@ -253,7 +254,8 @@ async def shopee_cari_di_toko(page, shop_id, keyword, *, maks=60,
             break
         for it in items:
             rec = _shopee_normalisasi(it, shop_id)
-            if rec and rec["nama_produk"]:
+            if rec and rec["nama_produk"] and rec["product_key"] not in terlihat:
+                terlihat.add(rec["product_key"])
                 rows.append(rec)
         if pacer:
             pacer.sukses()
@@ -411,21 +413,38 @@ def _tokped_normalisasi(d, shop_id, username=""):
     harga = _int(re.sub(r"[^\d]", "", str(harga_teks or "")))
     gambar = ((d.get("primary_image") or {}).get("original")
               if isinstance(d.get("primary_image"), dict) else "")
+    kampanye = d.get("campaign") if isinstance(d.get("campaign"), dict) else {}
+    coret = _int(re.sub(r"[^\d]", "", str(kampanye.get("original_price_fmt") or "")))
+    stats = d.get("stats") if isinstance(d.get("stats"), dict) else {}
+    # "Terjual" tidak lagi punya field sendiri; ia ikut sebagai label kartu
+    # ("100+ terjual") di label_groups. Parser DOM sudah menangani bentuk itu.
+    terjual = _int(d.get("sold"))
+    if not terjual:
+        from .mp_dom import _baca_terjual
+        for lab in d.get("label_groups") or []:
+            judul = (lab or {}).get("title") or ""
+            if "terjual" in judul.lower():
+                terjual = _baca_terjual(judul)
+                break
+    try:
+        rating = float(stats.get("averageRating") or stats.get("rating")
+                       or d.get("rating") or 0)
+    except (TypeError, ValueError):
+        rating = 0.0
     return {
         "platform": "tokopedia",
         "item_id": str(pid),
         "shop_id": str(shop_id),
         "product_key": f"tkp:{shop_id}:{pid}",
         "nama_produk": (d.get("name") or "").strip(),
-        "url": d.get("product_url") or "",
+        "url": (d.get("product_url") or "").split("?")[0],
         "image_url": gambar or "",
         "harga": harga,
-        "harga_coret": 0,
-        "diskon_persen": 0,
-        "rating": round(float(d.get("rating") or 0), 2),
-        "jumlah_ulasan": _int((d.get("stats") or {}).get("countReview")
-                              if isinstance(d.get("stats"), dict) else 0),
-        "terjual": _int(d.get("sold")),
+        "harga_coret": coret if coret > harga else 0,
+        "diskon_persen": _int(kampanye.get("discounted_percentage")),
+        "rating": round(rating, 2),
+        "jumlah_ulasan": _int(stats.get("reviewCount") or stats.get("countReview")),
+        "terjual": terjual,
         "stok": 0,
         "lokasi": "",
         "sumber": "api",
@@ -434,7 +453,15 @@ def _tokped_normalisasi(d, shop_id, username=""):
 
 async def tokopedia_produk_toko(page, shop_id, *, maks=60, per_halaman=40,
                                 keyword="", pacer=None, cb=None, berhenti=None):
-    rows, halaman = [], 1
+    """Paginasi produk satu toko Tokopedia lewat GraphQL.
+
+    `perPage` HARUS sama di setiap halaman. Tokopedia menghitung offset sebagai
+    (page-1) × perPage; versi lama mengecilkan perPage di halaman terakhir
+    (min(40, sisa)), sehingga halaman 3 dengan perPage 20 mengulang produk
+    ke-41..60 — 20 baris dobel di file 'rtx' 3 November.
+    """
+    rows, halaman, terlihat = [], 1, set()
+    per_page = max(1, min(per_halaman, maks))
     while len(rows) < maks:
         if berhenti and berhenti():
             break
@@ -445,9 +472,10 @@ async def tokopedia_produk_toko(page, shop_id, *, maks=60, per_halaman=40,
             await pacer.tunggu()
 
         data, galat = await _tokped_gql(page, "ShopProducts", {
-            "sid": str(shop_id), "page": halaman,
-            "perPage": min(per_halaman, maks - len(rows)),
-            "keyword": keyword, "sort": 1,
+            "source": "shop", "sid": str(shop_id), "page": halaman,
+            "perPage": per_page,
+            "keyword": keyword, "etalaseId": "etalase", "sort": 1,
+            "usecase": "ace_get_shop_product_v2",
         }, cb)
         if galat:
             if pacer:
@@ -457,17 +485,30 @@ async def tokopedia_produk_toko(page, shop_id, *, maks=60, per_halaman=40,
             blok = data[0]["data"]["GetShopProduct"]
             items = blok.get("data") or []
         except (KeyError, IndexError, TypeError):
-            return rows, "struktur GraphQL Tokopedia berubah"
+            # Sebutkan pesan server-nya: "struktur berubah" saja tidak bisa
+            # dibedakan dari skema query yang ditolak.
+            pesan = ""
+            with contextlib.suppress(Exception):
+                pesan = "; ".join(e.get("message", "") for e in data[0].get("errors") or [])
+            return rows, "struktur GraphQL Tokopedia berubah" + (f" ({pesan})" if pesan else "")
         if not items:
             break
+        baru = 0
         for it in items:
             rec = _tokped_normalisasi(it, shop_id)
-            if rec and rec["nama_produk"]:
+            # Respons Tokopedia sendiri kadang memuat produk yang sama dua kali.
+            if rec and rec["nama_produk"] and rec["product_key"] not in terlihat:
+                terlihat.add(rec["product_key"])
                 rows.append(rec)
+                baru += 1
         if pacer:
             pacer.sukses()
         if cb:
             cb(None, f"Tokopedia: {len(rows)} produk terkumpul...", len(rows))
+        # Halaman yang tidak menambah apa pun = sudah habis (atau server
+        # mengulang halaman terakhir); berhenti supaya tidak berputar terus.
+        if baru == 0 or len(items) < per_page:
+            break
         halaman += 1
     return rows[:maks], ""
 
@@ -505,78 +546,155 @@ def _lepas_query(url):
     return (url or "").split("?")[0].split("#")[0].rstrip("/")
 
 
-async def panen_toko(store, page, *, maks=60, keyword="", sel=None,
-                     pacer=None, cb=None, berhenti=None):
-    """Panen produk satu toko dengan tiga lapis berjenjang.
+def saring_keyword(rows, keyword, lex=None):
+    """Baris yang benar-benar cocok keyword, memakai mesin pencocokan produk.
 
-    Return `(rows, sumber, sebab)`. `sumber` menyebut lapis mana yang berhasil
-    ('api' / 'dom_anchor' / 'dom_selector') supaya log jujur — selama ini tidak
-    ada cara tahu jalur mana yang dipakai, dan itulah kenapa 0-hasil kemarin
-    butuh tebak-tebakan.
+    Pengganti filter lama `keyword in nama` yang menuntut FRASA PERSIS: "VGA RTX"
+    tidak pernah cocok ke "Zotac GeForce RTX 5060" walau jelas yang dicari.
+    `mp_match.cari` paham kode model, spesifikasi, dan merek — dan tetap menolak
+    5060 Ti saat yang dicari 5060.
+
+    Kata kategori ("vga", "processor") jarang ada di judul, jadi tidak dipakai
+    untuk mencocokkan. Perannya diganti: ia menandakan user mencari KOMPONEN,
+    sehingga PC rakitan / paket bundling yang kebetulan memuat "RTX 5060"
+    dibuang — kecuali user sendiri mengetik "rakitan"/"paket".
+    """
+    if not keyword:
+        return list(rows or [])
+    from . import mp_lexicon as LX
+    from . import mp_match
+    lex = lex or LX.Lexicon()
+    kata = re.sub(r"\s+", " ", keyword).strip().split(" ")
+    inti = [k for k in kata if k.lower() not in _KATA_KATEGORI]
+    ada_kategori = bool(inti) and len(inti) < len(kata)
+    kueri = " ".join(inti) if ada_kategori else keyword
+    buang_bundel = ada_kategori and not _BUNDEL_RE.search(keyword.lower())
+    keluar = []
+    for r in mp_match.cari(kueri, rows or [], lex, batas=max(len(rows or []), 1)):
+        model = r.pop("_model", None) or []
+        for k in ("_skor", "_token"):
+            r.pop(k, None)
+        if buang_bundel:
+            if _BUNDEL_RE.search((r.get("nama_produk") or "").lower()):
+                continue
+            # Kode model dari beberapa keluarga dalam satu judul ("R7 5700X |
+            # RTX 5060 Ti") = PC rakitan, walau kata "rakitan" tidak ditulis.
+            # Aturan yang sama dipakai mp_match untuk label "(paket/bundling)".
+            if len({LX.keluarga(t) for t in model} - {None}) > 1:
+                continue
+        keluar.append(r)
+    return keluar
+
+
+def buang_dobel(rows):
+    """Satu baris per produk per toko. Urutan asli dipertahankan.
+
+    Identitas = toko + URL kanonik, aturan yang sama dengan `db.mp_upsert_product`.
+    product_key saja tidak cukup: produk yang sama dipanen lewat DOM bernama
+    'tkp:<username>:<hash>' dan lewat API 'tkp:<shop_id>:<id>'.
+      • grup berisi baris varian → semua varian dipertahankan, listing induknya
+        dibuang (harganya cuma salinan salah satu varian)
+      • selain itu satu baris saja, utamakan yang berasal dari API
+    """
+    import db
+    grup, urutan = {}, []
+    for i, r in enumerate(rows or []):
+        kunci_url = db.mp_url_kunci(r.get("url"))
+        toko = r.get("store_id") or r.get("toko") or ""
+        k = (toko, kunci_url) if kunci_url else ("key", r.get("product_key") or i)
+        if k not in grup:
+            grup[k] = []
+            urutan.append(k)
+        grup[k].append(r)
+
+    def nilai(r):
+        return (0 if str(r.get("sumber") or "").startswith("api") else 1,
+                0 if r.get("harga") else 1)
+
+    keluar = []
+    for k in urutan:
+        anggota = grup[k]
+        varian = [r for r in anggota if r.get("parent_key")]
+        if varian:
+            pilih = varian
+        else:
+            pilih = [min(anggota, key=nilai)]
+        lihat = set()
+        for r in pilih:
+            pk = r.get("product_key") or id(r)
+            if pk not in lihat:
+                lihat.add(pk)
+                keluar.append(r)
+    return keluar
+
+
+# Barang rakitan/paket, bukan komponen satuan (pola sama dengan mp_cari).
+_BUNDEL_RE = re.compile(r"\b(rakitan|paket|bundling|bundle|komplit|komputer set|"
+                        r"pc built|built up|pc gaming|gaming pc)\b")
+
+
+# Kata kategori yang sering diketik user tapi jarang ditulis di judul produk:
+# "VGA RTX" → judulnya "Zotac GeForce RTX 5060". Pencarian toko marketplace
+# mewajibkan SEMUA kata ada, jadi kata-kata ini membuat hasilnya nyaris kosong.
+_KATA_KATEGORI = {"vga", "gpu", "processor", "prosesor", "cpu", "memory", "memori",
+                  "ram",
+                  "storage", "penyimpanan", "motherboard", "mainboard", "mobo",
+                  "kartu", "grafis", "graphic", "card"}
+
+
+def istilah_cari(keyword, lex=None, maks=3):
+    """Kata kunci pencarian dalam toko, dari yang paling persis.
+
+    1. keyword apa adanya
+    2. keyword tanpa kata kategori ("VGA RTX" → "RTX")
+    3. kode model / token kuat ("rtx 5060" → "5060") dari `mp_cari`
+    Hasil semua istilah tetap disaring dengan keyword ASLI, jadi istilah yang
+    lebih longgar hanya menambah recall, tidak menurunkan ketepatan.
+    """
+    keyword = re.sub(r"\s+", " ", str(keyword or "")).strip()
+    if not keyword:
+        return []
+    keluar = [keyword]
+    kata = keyword.split(" ")
+    sisa = [k for k in kata if k.lower() not in _KATA_KATEGORI]
+    if sisa and len(sisa) < len(kata):
+        keluar.append(" ".join(sisa))
+    try:
+        from .mp_cari import _istilah_cari
+        keluar += _istilah_cari(keyword, lex)
+    except Exception:
+        pass
+    unik, lihat = [], set()
+    for k in keluar:
+        if k and k.lower() not in lihat:
+            lihat.add(k.lower())
+            unik.append(k)
+    return unik[:maks]
+
+
+def _url_cari_toko(store, keyword):
+    """URL pencarian DI DALAM toko. None bila platform/toko tidak mendukung."""
+    platform = store.get("platform")
+    q = urllib.parse.quote_plus(keyword)
+    if platform == "tokopedia":
+        username = store.get("username") or username_dari_url(platform, store.get("url"))
+        return EP.url("tokopedia", "shop_search", username=username, keyword=q)
+    if platform == "shopee" and store.get("shop_id"):
+        return f"{EP.origin('shopee')}/search?keyword={q}&shop={store['shop_id']}"
+    return None
+
+
+async def _panen_halaman(page, platform, store, maks, cb, berhenti=None,
+                         pacer=None, maks_halaman=10):
+    """Panen kartu di halaman yang sedang terbuka + halaman-halaman berikutnya.
+
+    Muat sampai habis → panen → klik "halaman berikutnya" bila masih kurang.
+    Navigasi `?page=N` sengaja tidak dipakai: pada tab produk Tokopedia
+    parameter itu diabaikan dan mengembalikan halaman yang sama persis.
     """
     from . import mp_dom
-    platform = store.get("platform")
-    username = store.get("username") or username_dari_url(platform, store.get("url"))
-    nama = store.get("nama") or username
-    sebab = []
-
-    def lapor(msg):
-        if cb:
-            cb(None, msg, 0)
-
-    # Navigasi sekali ke halaman toko. Lapis API pun butuh origin yang benar.
-    url = _url_toko(store)
-    lapor(f"Toko '{nama}': membuka {url}")
-    try:
-        await page.goto(url, wait_until="domcontentloaded", timeout=60_000)
-        await S.jeda(2.0, 3.5)
-    except Exception as e:
-        return [], "", f"gagal membuka halaman toko: {type(e).__name__}: {e}"
-
-    kena, alasan = await S.kena_challenge(page)
-    if kena:
-        return [], "", f"terhalang verifikasi ({alasan})"
-
-    # ── Lapis 0: API resmi situs ──
-    shop_id = store.get("shop_id") or ""
-    if not shop_id:
-        info, galat = await resolve_shop(page, platform, username, cb)
-        if info:
-            shop_id = info.get("shop_id") or ""
-            store["shop_id"] = shop_id
-        else:
-            sebab.append(f"resolve shop_id gagal: {galat}")
-    if shop_id:
-        rows, galat = await produk_toko(page, platform, shop_id, keyword=keyword,
-                                        maks=maks, pacer=pacer, cb=cb,
-                                        berhenti=berhenti)
-        if rows:
-            lapor(f"  ↳ api: {len(rows)} produk")
-            return rows[:maks], "api", ""
-        sebab.append(f"api: {galat or 'tidak mengembalikan produk'}")
-
-    if berhenti and berhenti():
-        return [], "", "dibatalkan user"
-
-    # Lapis 0 boleh berpindah halaman: `tokopedia_resolve_shop` membuka `/{username}`
-    # untuk membaca shop_id dari state yang ditanam di HTML. Kalau tidak dikembalikan,
-    # lapis anchor di bawah memanen beranda toko — yang memang tidak memuat kartu
-    # produk. Itu persis penyebab tiga run 0-hasil pada 14 Agustus: `ringkas.txt`
-    # mencatat `url final: /jayapc` padahal panen dimulai dari `/jayapc/product`.
-    if _lepas_query(page.url) != _lepas_query(url):
-        lapor(f"  ↳ halaman bergeser ke {page.url} — kembali ke {url}")
-        try:
-            await page.goto(url, wait_until="domcontentloaded", timeout=60_000)
-            await S.jeda(2.0, 3.5)
-        except Exception as e:
-            return [], "", f"gagal kembali ke daftar produk: {type(e).__name__}: {e}"
-
-    # ── Lapis 1: panen anchor (tidak bergantung nama class) ──
-    # Muat sampai habis → panen → klik "halaman berikutnya" bila masih kurang.
-    # Navigasi `?page=N` sengaja tidak dipakai: pada tab produk Tokopedia
-    # parameter itu diabaikan dan mengembalikan halaman yang sama persis.
     kumpul, terlihat, galat = [], set(), ""
-    for halaman in range(1, 11):
+    for halaman in range(1, maks_halaman + 1):
         if berhenti and berhenti():
             break
         await mp_dom.muat_semua_kartu(page, target=maks - len(kumpul), cb=cb)
@@ -599,28 +717,202 @@ async def panen_toko(store, page, *, maks=60, keyword="", sel=None,
         if not await mp_dom.halaman_berikutnya(page, cb):
             break
         await S.jeda(2.0, 3.5)
+    return kumpul, galat
 
-    if galat and not kumpul:
-        sebab.append(f"anchor: {galat}")
+
+async def panen_toko(store, page, *, maks=60, keyword="", sel=None,
+                     pacer=None, cb=None, berhenti=None, lex=None, run_id=None):
+    """Panen produk satu toko dengan beberapa lapis berjenjang.
+
+    Return `(rows, sumber, sebab)`. `sumber` menyebut lapis mana yang berhasil
+    ('api' / 'dom_cari' / 'etalase' / 'dom_anchor' / 'dom_selector') supaya log
+    jujur — selama ini tidak ada cara tahu jalur mana yang dipakai, dan itulah
+    kenapa 0-hasil kemarin butuh tebak-tebakan.
+
+    Dengan `keyword`, yang dipanen adalah HASIL PENCARIAN di dalam toko, bukan
+    halaman depan katalog yang lalu disaring frasa persis. Cara lama itu hanya
+    melihat 10-80 produk teratas toko, jadi barang yang jelas dijual sering
+    dilaporkan "tidak ada" (run 3 November: 'VGA RTX' → 0 dari 10 produk).
+    """
+    from . import mp_dom
+    platform = store.get("platform")
+    username = store.get("username") or username_dari_url(platform, store.get("url"))
+    nama = store.get("nama") or username
+    sebab = []
+    if keyword and lex is None:
+        from . import mp_lexicon as LX
+        try:
+            lex = LX.bangun_dari_db()
+        except Exception:
+            lex = LX.Lexicon()
+
+    def lapor(msg):
+        if cb:
+            cb(None, msg, 0)
+
+    # Navigasi sekali ke halaman toko. Lapis API pun butuh origin yang benar.
+    # Untuk keyword, langsung buka halaman pencarian toko — origin-nya sama, dan
+    # lapis DOM di bawah tidak perlu bernavigasi lagi bila API gagal.
+    url = (_url_cari_toko(store, keyword) if keyword else None) or _url_toko(store)
+    lapor(f"Toko '{nama}': membuka {url}")
+    try:
+        await page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+        await S.jeda(2.0, 3.5)
+    except Exception as e:
+        return [], "", f"gagal membuka halaman toko: {type(e).__name__}: {e}"
+
+    kena, alasan = await S.kena_challenge(page)
+    if kena:
+        return [], "", f"terhalang verifikasi ({alasan})"
+
+    # ── Lapis 0: API resmi situs ──
+    shop_id = store.get("shop_id") or ""
+    if not shop_id:
+        info, galat = await resolve_shop(page, platform, username, cb)
+        if info:
+            shop_id = info.get("shop_id") or ""
+            store["shop_id"] = shop_id
+        else:
+            sebab.append(f"resolve shop_id gagal: {galat}")
+    if shop_id and keyword:
+        # Beberapa istilah, berhenti begitu produk cocok sudah cukup.
+        rows, terlihat, galat, sebelum = [], set(), "", 0
+        for istilah in istilah_cari(keyword, lex):
+            if berhenti and berhenti():
+                break
+            # Ambil lebih banyak dari target: hasil pencarian toko sering
+            # dipimpin PC rakitan yang ikut menyebut "RAM DDR5 16GB", dan semua
+            # itu tersaring. Satu halaman API = 40 produk, jadi murah.
+            hasil, galat = await produk_toko(page, platform, shop_id,
+                                             keyword=istilah,
+                                             maks=min(max(maks * 3, 40), 120),
+                                             pacer=pacer, cb=None,
+                                             berhenti=berhenti)
+            if galat and not hasil:
+                break
+            baru = [r for r in hasil if r["product_key"] not in terlihat]
+            terlihat.update(r["product_key"] for r in baru)
+            sebelum += len(baru)
+            cocok = saring_keyword(baru, keyword, lex)
+            rows += cocok
+            lapor(f"  ↳ api: cari '{istilah}' → {len(hasil)} hasil, "
+                  f"{len(cocok)} cocok '{keyword}' (total {len(rows)})")
+            if len(rows) >= maks:
+                break
+        if rows:
+            galat = ""
+        else:
+            if sebelum:
+                # Pencarian toko sudah dijalankan oleh server marketplace sendiri;
+                # kalau tak satu pun cocok, mengulanginya lewat DOM tidak akan
+                # menemukan hal lain — tinggal tangga etalase di bawah.
+                sebab.append(f"api: {sebelum} hasil pencarian, tidak ada yang "
+                             f"cocok '{keyword}'")
+        if rows:
+            return rows[:maks], "api", ""
+        if galat:
+            sebab.append(f"api: {galat}")
+    elif shop_id:
+        rows, galat = await produk_toko(page, platform, shop_id, maks=maks,
+                                        pacer=pacer, cb=cb, berhenti=berhenti)
+        if rows:
+            lapor(f"  ↳ api: {len(rows)} produk")
+            return rows[:maks], "api", ""
+        sebab.append(f"api: {galat or 'tidak mengembalikan produk'}")
+
+    if berhenti and berhenti():
+        return [], "", "dibatalkan user"
+
+    # URL pencarian Shopee butuh shop_id, yang mungkin baru saja di-resolve.
+    if keyword:
+        url = _url_cari_toko(store, keyword) or url
+
+    # Lapis 0 boleh berpindah halaman: `tokopedia_resolve_shop` membuka `/{username}`
+    # untuk membaca shop_id dari state yang ditanam di HTML. Kalau tidak dikembalikan,
+    # lapis anchor di bawah memanen beranda toko — yang memang tidak memuat kartu
+    # produk. Itu persis penyebab tiga run 0-hasil pada 14 Agustus: `ringkas.txt`
+    # mencatat `url final: /jayapc` padahal panen dimulai dari `/jayapc/product`.
+    if _lepas_query(page.url) != _lepas_query(url):
+        lapor(f"  ↳ halaman bergeser ke {page.url} — kembali ke {url}")
+        try:
+            await page.goto(url, wait_until="domcontentloaded", timeout=60_000)
+            await S.jeda(2.0, 3.5)
+        except Exception as e:
+            return [], "", f"gagal kembali ke daftar produk: {type(e).__name__}: {e}"
+
+    # ── Lapis 1: panen anchor (tidak bergantung nama class) ──
+    kumpul, galat_anchor = await _panen_halaman(page, platform, store, maks, cb,
+                                                berhenti=berhenti, pacer=pacer)
+    if galat_anchor and not kumpul:
+        sebab.append(f"anchor: {galat_anchor}")
 
     if keyword:
         sebelum = len(kumpul)
-        kumpul = [r for r in kumpul
-                  if keyword.lower() in (r["nama_produk"] or "").lower()]
-        if cb:
-            cb(None, f"  ↳ filter '{keyword}': {sebelum} → {len(kumpul)} produk", 0)
-        if not kumpul:
-            sebab.append(f"tidak ada produk memuat '{keyword}' "
-                         f"dari {sebelum} produk toko ini")
-    if kumpul:
-        return kumpul[:maks], "dom_anchor", ""
+        kumpul = saring_keyword(kumpul, keyword, lex)
+        lapor(f"  ↳ cari dalam toko '{keyword}': {sebelum} hasil → "
+              f"{len(kumpul)} cocok")
+        terlihat = {r["product_key"] for r in kumpul}
+        for istilah in istilah_cari(keyword, lex)[1:]:
+            if len(kumpul) >= maks or (berhenti and berhenti()):
+                break
+            url_lain = _url_cari_toko(store, istilah)
+            if not url_lain:
+                break
+            try:
+                await page.goto(url_lain, wait_until="domcontentloaded", timeout=60_000)
+                await S.jeda(2.0, 3.5)
+            except Exception:
+                break
+            tambahan, _ = await _panen_halaman(page, platform, store, maks, cb,
+                                               berhenti=berhenti, pacer=pacer,
+                                               maks_halaman=3)
+            sebelum += len(tambahan)
+            cocok = [r for r in saring_keyword(tambahan, keyword, lex)
+                     if r["product_key"] not in terlihat]
+            terlihat.update(r["product_key"] for r in cocok)
+            kumpul += cocok
+            lapor(f"  ↳ cari dalam toko '{istilah}': {len(tambahan)} hasil → "
+                  f"{len(cocok)} cocok baru")
+        if kumpul:
+            return kumpul[:maks], "dom_cari", ""
+        if sebelum:
+            sebab.append(f"cari dalam toko: {sebelum} hasil, tidak ada yang "
+                         f"cocok '{keyword}'")
 
-    # ── Lapis 2: selector warisan ──
-    rows, galat = await mp_dom.panen_selector(page, platform, store, sel,
-                                              maks=maks, cb=cb)
-    if rows:
-        return rows[:maks], "dom_selector", ""
-    sebab.append(f"selector: {galat}")
+        # ── Lapis 2 (keyword): etalase + kode model ──
+        # Judul tiap toko ditulis semaunya, tapi etalase ("VGA NVIDIA") jauh
+        # lebih seragam. `mp_cari` menyimpan produk yang dipanennya sendiri.
+        if platform == "tokopedia" and not (berhenti and berhenti()):
+            from . import mp_cari
+            try:
+                lap = await mp_cari.cari_di_toko(page, store, keyword, lex, cb,
+                                                 run_id=run_id, pacer=pacer,
+                                                 maks=maks)
+            except Exception as e:
+                lap = {"produk": [], "galat": f"{type(e).__name__}: {e}"}
+            produk = lap.get("produk") or []
+            for r in produk:
+                for k in ("_skor", "_token", "_model"):
+                    r.pop(k, None)
+            if produk:
+                return produk[:maks], "etalase", ""
+            sebab.append("etalase & kode model: "
+                         + (lap.get("galat") or "tidak ditemukan"))
+
+        # Halaman pencarian yang terbaca normal tapi tanpa produk cocok berarti
+        # toko ini memang tidak menjualnya — jawaban sah, bukan panen yang
+        # rusak, jadi tidak perlu menulis folder diagnostik.
+        if sebelum or not galat_anchor:
+            return [], "", "; ".join(sebab) or f"tidak menjual '{keyword}'"
+    elif kumpul:
+        return kumpul[:maks], "dom_anchor", ""
+    else:
+        # ── Lapis 2: selector warisan ──
+        rows, galat = await mp_dom.panen_selector(page, platform, store, sel,
+                                                  maks=maks, cb=cb)
+        if rows:
+            return rows[:maks], "dom_selector", ""
+        sebab.append(f"selector: {galat}")
 
     # Semua lapis gagal — simpan bukti, jangan biarkan user menebak.
     folder = await mp_dom.simpan_diagnostik(page, nama, sel, cb)

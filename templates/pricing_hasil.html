@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+{% block title %}Hasil Price Comparison{% endblock %}
+{% block page_title %}<i class="bi bi-clipboard-data text-primary me-2"></i>Hasil Price Comparison{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <div class="text-muted small">
+    Semua hasil panen harga ada di sini, terpisah dari file leads di
+    <a href="/results">Hasil &amp; Download</a>. Tombol <strong>Download</strong> membuka pilihan kolom
+    & sheet (Harga · Matriks Produk × Toko · Perubahan Harga).
+  </div>
+  <div class="d-flex gap-2 flex-shrink-0">
+    <button class="btn btn-outline-success btn-sm" onclick="bukaTren()">
+      <i class="bi bi-graph-up-arrow me-1"></i>Unduh Tren Harga
+    </button>
+    <a href="/pricing" class="btn btn-scrape btn-sm"><i class="bi bi-plus-lg me-1"></i>Panen Harga Baru</a>
+  </div>
+</div>
+
+<div class="modal fade" id="trenModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-graph-up-arrow text-success me-2"></i>Unduh Tren Harga</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <p class="small text-muted mb-3">
+          Naik-turun harga per tanggal dari semua panen yang tersimpan. Excel berisi:
+          Tren per Produk (merah = naik, hijau = turun), Antar Toko per Tanggal,
+          Pergerakan, dan Ringkasan Toko.
+        </p>
+        <div class="row g-2 mb-3">
+          <div class="col-6">
+            <label class="form-label small mb-1">Dari tanggal</label>
+            <input type="date" class="form-control form-control-sm" id="trenDari">
+          </div>
+          <div class="col-6">
+            <label class="form-label small mb-1">Sampai tanggal</label>
+            <input type="date" class="form-control form-control-sm" id="trenSampai">
+          </div>
+        </div>
+        <label class="form-label small mb-1">Kata kunci <span class="text-muted">(opsional, mis. "rtx 5060")</span></label>
+        <input type="text" class="form-control form-control-sm mb-3" id="trenKueri" placeholder="Kosongkan = semua produk">
+        <div class="d-flex justify-content-between align-items-center mb-1">
+          <label class="form-label small mb-0">Toko <span class="text-muted">(pilih satu untuk tren satu toko)</span></label>
+          <span class="small">
+            <a href="#" onclick="centangTren(true);return false">semua</a> ·
+            <a href="#" onclick="centangTren(false);return false">kosongkan</a>
+          </span>
+        </div>
+        <div id="trenToko" class="border rounded p-2 small" style="max-height:200px;overflow:auto">
+          <span class="text-muted">Memuat toko...</span>
+        </div>
+        <div id="trenPesan" class="small mt-2"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-light btn-sm" data-bs-dismiss="modal">Batal</button>
+        <button type="button" class="btn btn-success btn-sm" id="trenUnduh" onclick="unduhTren()">
+          <i class="bi bi-download me-1"></i>Unduh Excel
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% if files %}
+<div class="row g-3" id="daftarHasil">
+  {% for f in files %}
+  <div class="col-12" data-file="{{ f.name }}">
+    <div class="file-item">
+      <div class="file-icon file-type-pricing">
+        <i class="bi bi-file-earmark-excel-fill"></i>
+      </div>
+      <div class="flex-grow-1">
+        <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+          <strong>{% if f.keyword %}"{{ f.keyword }}"{% else %}{{ f.name }}{% endif %}</strong>
+          {% if f.mode == 'keyword_toko' %}<span class="badge bg-primary">Keyword + Toko</span>
+          {% elif f.mode == 'toko' %}<span class="badge bg-info text-dark">Pilih Toko</span>
+          {% elif f.mode == 'produk' %}<span class="badge bg-secondary">Cari Produk</span>{% endif %}
+          {% if f.varian %}<span class="badge bg-success-subtle text-success-emphasis border">+ varian</span>{% endif %}
+          {% if f.metode %}<span class="badge bg-light text-dark border">median: {{ f.metode|lower }}</span>{% endif %}
+        </div>
+        <div class="d-flex flex-wrap gap-3">
+          <small class="text-muted"><i class="bi bi-clock me-1"></i>{{ f.date }}</small>
+          <small class="text-muted"><i class="bi bi-table me-1"></i>{{ f.total }} baris</small>
+          {% if f.toko %}<small class="text-muted"><i class="bi bi-shop me-1"></i>{{ f.toko|join(', ') }}</small>{% endif %}
+          <small class="text-muted"><i class="bi bi-hdd me-1"></i>{{ f.size }}</small>
+          <small class="text-muted font-monospace">{{ f.name }}</small>
+        </div>
+      </div>
+      <div class="d-flex gap-2">
+        <button class="btn btn-outline-primary btn-sm" onclick="showPreview('{{ f.name }}')">
+          <i class="bi bi-eye me-1"></i>Preview
+        </button>
+        <button class="btn btn-success btn-sm" onclick="downloadHasil('{{ f.name }}')">
+          <i class="bi bi-download me-1"></i>Download
+        </button>
+        <a href="/download/{{ f.name }}" class="btn btn-outline-success btn-sm" title="Download file lengkap tanpa memilih kolom">
+          <i class="bi bi-file-earmark-arrow-down"></i>
+        </a>
+        <button class="btn btn-outline-danger btn-sm" onclick="hapusHasil('{{ f.name }}')" title="Hapus file hasil">
+          <i class="bi bi-trash"></i>
+        </button>
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% else %}
+<div class="text-center py-5 text-muted">
+  <i class="bi bi-inbox" style="font-size:4rem"></i>
+  <h5 class="mt-3">Belum ada hasil price comparison</h5>
+  <p>Jalankan panen harga dari menu Price Comparison.</p>
+  <a href="/pricing" class="btn btn-scrape">Price Comparison</a>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script src="{{ url_for('static', filename='js/export-picker.js') }}"></script>
+<script>
+  function downloadHasil(nama) {
+    ExportPicker.buka({
+      kunci: 'pricing-v2',
+      judul: 'Download hasil perbandingan',
+      katalogUrl: '/pricing/export/kolom',
+      exportUrl: '/pricing/export',
+      pratinjauUrl: '/pricing/export/pratinjau',
+      syarat: false,
+      payload: () => ({ filename: nama }),
+      info: () => `File hasil: <strong>${escapeHtml(nama)}</strong>. Pilih salah satu kartu di bawah
+        (⭐ = paling enak dibaca), lihat pratinjaunya, lalu Export.`,
+    });
+  }
+
+  let trenModal = null;
+  const isoTgl = d => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+  function bukaTren() {
+    trenModal = trenModal || new bootstrap.Modal(document.getElementById('trenModal'));
+    const hari = new Date();
+    const dulu = new Date(); dulu.setDate(dulu.getDate() - 30);
+    if (!document.getElementById('trenDari').value) document.getElementById('trenDari').value = isoTgl(dulu);
+    if (!document.getElementById('trenSampai').value) document.getElementById('trenSampai').value = isoTgl(hari);
+    document.getElementById('trenPesan').innerHTML = '';
+    fetch('/pricing/stores').then(r => r.json()).then(d => {
+      const toko = (d.stores || d || []).filter(s => s && s.id);
+      document.getElementById('trenToko').innerHTML = toko.length ? toko.map(s => `
+        <div class="form-check">
+          <input class="form-check-input tren-toko" type="checkbox" value="${escapeHtml(s.id)}" id="tt_${escapeHtml(s.id)}" checked>
+          <label class="form-check-label" for="tt_${escapeHtml(s.id)}">
+            ${escapeHtml(s.nama || s.username || s.id)}
+            ${s.is_own ? '<span class="badge bg-primary ms-1">toko sendiri</span>' : ''}
+            <span class="text-muted">· ${escapeHtml(s.platform || '')}</span>
+          </label>
+        </div>`).join('') : '<span class="text-muted">Belum ada toko.</span>';
+    }).catch(() => {
+      document.getElementById('trenToko').innerHTML = '<span class="text-danger">Gagal memuat daftar toko.</span>';
+    });
+    trenModal.show();
+  }
+
+  function centangTren(nyala) {
+    document.querySelectorAll('.tren-toko').forEach(c => { c.checked = nyala; });
+  }
+
+  function unduhTren() {
+    const pesan = document.getElementById('trenPesan');
+    const tombol = document.getElementById('trenUnduh');
+    const store_ids = [...document.querySelectorAll('.tren-toko:checked')].map(c => c.value);
+    if (!store_ids.length) { pesan.innerHTML = '<span class="text-danger">Pilih minimal satu toko.</span>'; return; }
+    tombol.disabled = true;
+    pesan.innerHTML = '<span class="text-muted"><span class="spinner-border spinner-border-sm me-1"></span>Menyusun Excel...</span>';
+    fetch('/pricing/tren/export', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        dari: document.getElementById('trenDari').value,
+        sampai: document.getElementById('trenSampai').value,
+        kueri: document.getElementById('trenKueri').value,
+        store_ids,
+      })
+    }).then(r => r.json()).then(d => {
+      tombol.disabled = false;
+      if (!d.ok) { pesan.innerHTML = `<span class="text-danger">${escapeHtml(d.error || 'Gagal.')}</span>`; return; }
+      const i = d.info || {};
+      pesan.innerHTML = `<span class="text-success"><i class="bi bi-check-circle me-1"></i>${i.produk} produk ·
+        ${i.hari} hari tercatat · ${i.toko} toko · ${i.pergerakan} perubahan harga.</span>`;
+      window.location.href = d.url;
+    }).catch(e => {
+      tombol.disabled = false;
+      pesan.innerHTML = `<span class="text-danger">Gagal: ${escapeHtml(String(e))}</span>`;
+    });
+  }
+
+  function hapusHasil(nama) {
+    if (!confirm('Hapus file hasil ' + nama + '?\nData harga & riwayat di database tidak ikut terhapus.')) return;
+    fetch('/pricing/hasil/hapus', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: nama })
+    }).then(r => r.json()).then(d => {
+      if (!d.ok) { alert('Gagal menghapus file.'); return; }
+      const el = document.querySelector(`[data-file="${CSS.escape(nama)}"]`);
+      if (el) el.remove();
+    });
+  }
+</script>
+{% endblock %}
