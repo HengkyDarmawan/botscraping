@@ -1,0 +1,186 @@
+{# Modal & konfigurasi validasi AI — dipakai keempat halaman Leads.
+   Variabel dari ai_routes.konteks(): ai_ruang, ai_nama_menu, ai_label, ai_target,
+   ai_filter_ikut, ai_punya_segmen, ai_tolak_review. JS: static/js/ai-validasi.js #}
+
+<!-- Dialog validasi & bersihkan -->
+<div class="modal fade" id="aiJumlahModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-robot me-2 text-primary"></i>Validasi & Bersihkan Data (AI)</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div id="ajTarget" class="border rounded p-2 mb-3 bg-light">
+          <div class="small fw-semibold mb-2"><i class="bi bi-bullseye me-1"></i>Target lead yang dibersihkan</div>
+          <div class="row g-2">
+            {% for t in ai_target %}
+            <div class="col-{{ t.lebar or 6 }}">
+              <label class="form-label small mb-0" for="ajF{{ loop.index }}">{{ t.label }}</label>
+              {% if t.jenis == 'angka' %}
+              <input type="number" min="0" max="100" class="form-control form-control-sm aj-f" id="ajF{{ loop.index }}" data-f="{{ t.f }}" placeholder="0">
+              {% else %}
+              <select class="form-select form-select-sm aj-f" id="ajF{{ loop.index }}" data-f="{{ t.f }}">
+                {% for v, l in t.opsi %}<option value="{{ v }}">{{ l }}</option>{% endfor %}
+              </select>
+              {% endif %}
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        <label class="form-label mb-1" for="ajMode">Yang divalidasi</label>
+        <select class="form-select form-select-sm mb-2" id="ajMode">
+          <option value="belum">Belum pernah dicek AI</option>
+          <option value="ragu">Hasil "Ragu" saja (cek ulang)</option>
+          <option value="semua">Semua, termasuk yang sudah dicek (cek ulang)</option>
+        </select>
+        <p class="mb-2" id="ajRingkas">Menghitung...</p>
+        <label class="form-label mb-1" for="ajJumlah">Berapa lead yang divalidasi?</label>
+        <div class="input-group input-group-sm mb-1">
+          <input type="number" min="1" class="form-control" id="ajJumlah">
+          <button class="btn btn-outline-secondary" type="button" data-aj="50">50</button>
+          <button class="btn btn-outline-secondary" type="button" data-aj="100">100</button>
+          <button class="btn btn-outline-secondary" type="button" data-aj="500">500</button>
+          <button class="btn btn-outline-secondary" type="button" data-aj="semua">Semua</button>
+        </div>
+        <div class="form-text mb-2" id="ajInfo"></div>
+        <div class="small text-muted" id="ajPerbaikan"></div>
+        <div id="ajGalat" class="text-danger small mt-2"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline-secondary" data-bs-dismiss="modal">Batal</button>
+        <button class="btn btn-primary" id="ajMulai"><i class="bi bi-play-fill me-1"></i>Mulai bersihkan</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Hasil & bukti validasi AI -->
+<div class="modal fade" id="aiModal" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-robot me-2 text-primary"></i><span id="aiJudul">Validasi AI</span></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" id="aiBody"></div>
+      <div class="modal-footer">
+        <button class="btn btn-outline-success d-none" id="aiKembalikan"><i class="bi bi-arrow-counterclockwise me-1"></i><span id="aiKembalikanLabel">Kembalikan dari Disaring</span></button>
+        <button class="btn btn-primary" id="aiUlang"><i class="bi bi-arrow-repeat me-1"></i>Validasi ulang lead ini</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Pengaturan AI -->
+<div class="modal fade" id="aiPengaturanModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-sliders me-2 text-primary"></i>Pengaturan AI — {{ ai_nama_menu }}</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="small fw-semibold mb-1">Menu ini</div>
+        <div class="form-check form-switch mb-1">
+          <input class="form-check-input" type="checkbox" id="apAktif" data-k="ai_aktif">
+          <label class="form-check-label small" for="apAktif">Validasi AI aktif</label>
+        </div>
+        <div class="form-check form-switch mb-1">
+          <input class="form-check-input" type="checkbox" id="apOtomatis" data-k="ai_otomatis">
+          <label class="form-check-label small" for="apOtomatis">Otomatis untuk lead baru setelah scraping selesai</label>
+        </div>
+        <div class="form-check form-switch mb-1">
+          <input class="form-check-input" type="checkbox" id="apSosmed" data-k="ai_cek_sosmed">
+          <label class="form-check-label small" for="apSosmed">Buka halaman Instagram / Facebook / marketplace
+            <span class="text-muted">(lebih akurat, lebih lambat)</span></label>
+        </div>
+        {% if ai_ruang == 'nexstadia' %}
+        <div class="form-check form-switch mb-1">
+          <input class="form-check-input" type="checkbox" id="apWajib" data-k="ai_wajib_siap">
+          <label class="form-check-label small" for="apWajib">Antrean Siap BD hanya berisi lead yang lolos AI (valid)</label>
+        </div>
+        {% endif %}
+        <div class="small fw-semibold mt-2 mb-1">Perbaikan otomatis (cleansing)</div>
+        <div class="row g-1 mb-2">
+          {% for id, k, label in [('apFixNama', 'ai_fix_nama', 'Rename nama usaha'), ('apFixSegmen', 'ai_fix_segmen', 'Koreksi segmen'),
+                                  ('apFixKota', 'ai_fix_kota', 'Rapikan kota & alamat'), ('apFixKontak', 'ai_fix_kontak', 'Buang email/WA tidak valid')] %}
+          {% if k != 'ai_fix_segmen' or ai_punya_segmen %}
+          <div class="col-6"><div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" id="{{ id }}" data-k="{{ k }}">
+            <label class="form-check-label small" for="{{ id }}">{{ label }}</label>
+          </div></div>
+          {% endif %}
+          {% endfor %}
+        </div>
+        <hr>
+        <div class="small fw-semibold mb-1">Koneksi Helipod <span class="text-muted fw-normal">(dipakai semua menu)</span></div>
+        <div class="row g-2">
+          <div class="col-8">
+            <label class="form-label mb-1 small" for="apBase">Base URL</label>
+            <input class="form-control form-control-sm font-monospace" id="apBase" data-t="ai_base_url">
+          </div>
+          <div class="col-4">
+            <label class="form-label mb-1 small" for="apKonkuren">Paralel</label>
+            <input type="number" min="1" max="8" class="form-control form-control-sm" id="apKonkuren" data-t="ai_konkuren">
+          </div>
+          <div class="col-6">
+            <label class="form-label mb-1 small" for="apModel">Model</label>
+            <input class="form-control form-control-sm font-monospace" id="apModel" data-t="ai_model" list="apModelList">
+            <datalist id="apModelList">
+              <option value="deepseek-v4.1-flash"><option value="deepseek/deepseek-v4.1-flash:fast"><option value="deepseek-v4-pro">
+            </datalist>
+          </div>
+          <div class="col-6">
+            <label class="form-label mb-1 small" for="apKey">Kunci API</label>
+            <input class="form-control form-control-sm font-monospace" id="apKey" data-t="ai_api_key" autocomplete="off" placeholder="hel_ai_...">
+          </div>
+        </div>
+        <div class="d-flex align-items-center gap-2 mt-2">
+          <button type="button" class="btn btn-outline-primary btn-sm" id="apTes"><i class="bi bi-plug me-1"></i>Tes koneksi</button>
+          <small id="apHasil" class="text-muted"></small>
+        </div>
+        <div class="form-text" style="font-size:.72rem">Kunci hanya disimpan di database lokal dan ditampilkan tersamar.</div>
+        <div id="apGalat" class="text-danger small mt-2"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" id="apSimpan">Simpan</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Laporan kualitas data -->
+<div class="modal fade" id="aiLaporanModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-bar-chart me-2 text-primary"></i>Kualitas Data — {{ ai_nama_menu }}</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+          <div class="btn-group btn-group-sm" role="group">
+            <button class="btn btn-outline-primary active" data-lk="area_pencarian">Per kata kunci</button>
+            <button class="btn btn-outline-primary" data-lk="kategori">Per kategori</button>
+            <button class="btn btn-outline-primary" data-lk="kota">Per kota</button>
+          </div>
+          <small class="text-muted">% valid = dari lead yang sudah dicek AI. % buruk = umpan balik BD "nomor salah / bukan usaha / tidak relevan".
+            Kata kunci dengan % valid rendah sebaiknya tidak di-scrape lagi.</small>
+        </div>
+        <div id="lkIsi" class="table-responsive small">Memuat...</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+window.AI_KONFIG = {
+  ruang: {{ ai_ruang|tojson }},
+  label: {{ ai_label|tojson }},
+  filterIkut: {{ ai_filter_ikut|tojson }},
+  tolakReview: {{ ai_tolak_review|tojson }},
+  punyaSegmen: {{ ai_punya_segmen|tojson }},
+};
+</script>
+<script src="/static/js/ai-validasi.js"></script>

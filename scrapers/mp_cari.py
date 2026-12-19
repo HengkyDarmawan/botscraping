@@ -38,6 +38,8 @@ UMUR_SEGAR_JAM = 12
 AMBANG_ETALASE = 0.30      # skor minimal sebuah etalase dianggap relevan
 MAKS_ETALASE = 3           # etalase per toko yang dipanen
 MAKS_HAL_PRODUK = 3        # batas halaman pada tangga terakhir
+MAKS_HAL_ETALASE = 25      # mode semua: batas halaman per etalase (25 × 80 kartu)
+KARTU_PER_HAL = 80         # perpage=80 — halaman penuh berarti mungkin masih ada lanjutan
 
 
 def _slug_ke_teks(slug):
@@ -244,11 +246,15 @@ def _cocok(rows, kueri, lex):
 
 
 async def cari_di_toko(page, store, kueri, lex=None, cb=None, run_id=None,
-                       pacer=None, maks=80):
+                       pacer=None, maks=80, semua=False):
     """Cari satu produk di satu toko. Return laporan dict.
 
     Naik tangga sampai ketemu, lalu berhenti. Tiap anak tangga dicatat supaya
     hasil kosong tetap bisa dipertanggungjawabkan.
+
+    `semua=True`: etalase dibaca sampai halaman terakhirnya (lanjut selama satu
+    halaman masih penuh 80 kartu), dan hasil semua etalase terpilih digabung —
+    tidak berhenti di etalase pertama yang cocok.
     """
     lex = lex or LX.Lexicon()
     nama_toko = store.get("nama") or store.get("username") or "?"
@@ -308,12 +314,38 @@ async def cari_di_toko(page, store, kueri, lex=None, cb=None, run_id=None,
             if lapor["galat"]:
                 return lapor
             continue
+        hal = 1
+        penuh = len(rows) >= KARTU_PER_HAL
+        while (semua and penuh and hal < MAKS_HAL_ETALASE and len(rows) < maks
+               and not (pacer and pacer.harus_berhenti())):
+            hal += 1
+            url_hal = EP.url("tokopedia", "shop_etalase_halaman", username=username,
+                             slug=e["slug"], halaman=hal)
+            lanjut, galat = await coba(url_hal, f"etalase {e['slug']} hal {hal}")
+            terlihat = {r.get("product_key") for r in rows}
+            baru = [r for r in lanjut if r.get("product_key") not in terlihat]
+            if cb:
+                cb(None, f"  · {nama_toko} — etalase '{e['nama']}' halaman {hal}: "
+                         f"+{len(baru)} produk", 0)
+            if galat or not baru:
+                break
+            rows += baru
+            # Halaman tidak penuh = halaman terakhir. Diukur dari isi halaman
+            # ini sendiri, bukan total, supaya kartu dobel tidak membuat loop
+            # berhenti terlalu cepat.
+            penuh = len(lanjut) >= KARTU_PER_HAL
         db.mp_etalase_dipanen(store.get("id"), e["slug"], len(rows))
         cocok = _cocok(rows, kueri, lex)
-        catat(f"etalase '{e['nama']}'", len(cocok), f"dari {len(rows)} produk")
+        catat(f"etalase '{e['nama']}'", len(cocok), f"dari {len(rows)} produk"
+              + (f", {hal} halaman" if hal > 1 else ""))
         if cocok:
-            lapor["produk"] = cocok
-            return lapor
+            if not semua:
+                lapor["produk"] = cocok
+                return lapor
+            ada = {r.get("product_key") for r in lapor["produk"]}
+            lapor["produk"] += [r for r in cocok if r.get("product_key") not in ada]
+    if semua and lapor["produk"]:
+        return lapor
 
     # ── Tangga 2: cari di dalam toko pakai kode model ──
     for istilah in _istilah_cari(kueri, lex)[:2]:

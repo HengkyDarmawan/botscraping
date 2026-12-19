@@ -1,10 +1,16 @@
-{# Nav tab status lead — dipakai Database Leads & Leads Komponen.
+{# Nav tab status lead — dipakai keempat halaman Leads.
    Butuh: tabs, tab_aktif, jumlah_tab, args. Filter lain ikut terbawa di tautan;
    urutan TIDAK, supaya tiap tab memakai urutan bawaannya ("Sudah Dikontak" =
    kontak terakhir di atas). #}
 {% set ikon_tab = {'semua': 'bi-list-ul', 'dipin': 'bi-star-fill text-warning', 'belum': 'bi-hourglass-split',
                    'sudah': 'bi-check2-circle text-success', 'fu': 'bi-alarm text-danger', 'selesai': 'bi-flag',
-                   'verif': 'bi-patch-question text-info', 'disaring': 'bi-funnel text-secondary'} %}
+                   'verif': 'bi-patch-question text-info', 'disaring': 'bi-funnel text-secondary',
+                   'ai_belum': 'bi-robot text-secondary', 'ai_valid': 'bi-patch-check-fill text-success', 'ai_ragu': 'bi-question-diamond text-warning',
+                   'siap': 'bi-rocket-takeoff-fill text-success', 'siap_kontak': 'bi-rocket-takeoff-fill text-success',
+                   'ai_setujui': 'bi-robot text-success',
+                   'review': 'bi-clipboard-check text-warning', 'disetujui': 'bi-send-check text-success',
+                   'ditolak': 'bi-x-octagon text-secondary',
+                   'dihubungi': 'bi-chat-square-dots text-primary', 'meeting': 'bi-calendar-check text-success'} %}
 {% set args_tab = {} %}
 {% for k, v in args.items() if k not in ('urut', 'tab', 'fu') %}{% set _ = args_tab.update({k: v}) %}{% endfor %}
 <ul class="nav nav-tabs tab-leads flex-nowrap overflow-auto">

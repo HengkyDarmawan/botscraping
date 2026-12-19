@@ -200,6 +200,32 @@ body { margin: 0; background: #f0f4f8; font-family: 'Segoe UI', sans-serif; }
 .file-type-komponen, .file-type-komponen-export { color: #0b7285; }
 .file-type-leads, .file-type-webslead { color: #2e7d32; }
 .badge-komponen { background: #e3fafc; color: #0b7285; }
+.file-type-nexstadia, .file-type-nexstadia-export { color: #2b8a3e; }
+.badge-nexstadia { background: #ebfbee; color: #2b8a3e; }
+.file-type-nexaevent, .file-type-nexaevent-export { color: #c2255c; }
+.badge-nexaevent { background: #fff0f6; color: #c2255c; }
+/* Menu Nexa Event: bintang & review */
+.bintang { color: #f59f00; letter-spacing: 1px; font-size: .95rem; white-space: nowrap; }
+.angka-bintang { font-weight: 700; font-size: 1.05rem; }
+.review-badge { font-size: .64rem; font-weight: 600; border-radius: 8px; padding: 2px 7px; }
+.review-belum { background: #fff9db; color: #946200; }
+.review-ok { background: #ebfbee; color: #2b8a3e; }
+.review-tolak { background: #f1f3f5; color: #868e96; }
+.sumber-badge { font-size: .6rem; border-radius: 6px; padding: 1px 6px; }
+.sumber-maps { background: #e7f5ff; color: #1864ab; }
+.sumber-threads { background: #212529; color: #fff; }
+.sumber-manual { background: #f1f3f5; color: #495057; }
+tr.baris-tolak td { opacity: .55; }
+/* Menu Nexstadia: cara booking venue saat ini */
+.booking-badge { font-size: .64rem; font-weight: 600; border-radius: 8px; padding: 2px 7px; }
+.booking-manual   { background: #fff4e6; color: #d9480f; }
+.booking-seadanya { background: #fff9db; color: #946200; }
+.booking-pesaing  { background: #f3f0ff; color: #6741d9; }
+.booking-webtanpa { background: #e7f5ff; color: #1864ab; }
+.booking-websendiri, .booking-nexstadia { background: #f1f3f5; color: #495057; }
+.booking-belum    { background: #f8f9fa; color: #868e96; }
+.cabor-chip { font-size: .62rem; background: #ebfbee; color: #2b8a3e; border-radius: 6px; padding: 1px 6px; margin-right: 2px; }
+.heat { text-align: center; font-weight: 600; }
 .badge-social { background: #f3e5f5; color: #6a1b9a; }
 
 /* Halaman Leads: nav tab status & lead yang di-PIN */

@@ -1,7 +1,7 @@
 """
 backup.py — Cadangan otomatis database lead.
 
-leads.db dan komponen.db tidak lagi disimpan di git (data kerja, bukan kode),
+leads.db, komponen.db, nexstadia.db, dan nexaevent.db tidak lagi disimpan di git (data kerja, bukan kode),
 jadi cadangan dibuat di sini: sekali sehari saat app dinyalakan, atau manual
 lewat tombol "Backup sekarang" di Dashboard.
 

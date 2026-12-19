@@ -7,8 +7,12 @@ data/stores.json
 data/mp_endpoints.json
 data/arsip-*.zip
 data/backup/
+data/mapping/
 output/
 
 # Python
 __pycache__/
 *.pyc
+
+# Sesi login Threads (cookie) — jangan pernah masuk git.
+data/threads_profile/

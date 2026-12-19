@@ -38,7 +38,7 @@ from playwright.async_api import async_playwright, TimeoutError as PlaywrightTim
 from playwright_stealth import Stealth
 
 import db
-from scrapers import enrich, komponen, kontak, kualitas, scoring
+from scrapers import enrich, komponen, kontak, kualitas, nexaevent, nexstadia, scoring
 
 OUTPUT_DIR = Path("output")
 
@@ -583,7 +583,8 @@ def _lolos_filter_awal(kartu, f):
         return False
     # Ruang komponen: kategori yang jelas bukan pembeli komponen (audio mobil,
     # bengkel, toko ponsel, ...) — kategorinya sudah terlihat di kartu.
-    if f.get("_kecualikan") and komponen.dikecualikan(
+    # Ruang nexstadia memakai aturannya sendiri lewat `_fn_kecualikan`.
+    if f.get("_kecualikan") and (f.get("_fn_kecualikan") or komponen.dikecualikan)(
             kartu.get("kategori"), kartu.get("nama"), f["_kecualikan"]):
         return False
     return True
@@ -876,6 +877,12 @@ async def _extract_sinyal_profil(page):
         info = None
     info = info or {}
     teks = info.get("main") or ""
+    # Teks panel utuh (keterangan, fasilitas, cuplikan ulasan) sebagai bahan
+    # penilaian ruang lain — mis. kelayakan venue acara di scrapers/nexaevent.py
+    # ("private room", "kapasitas 80 pax", "cocok buat acara"). Kunci "_" tidak
+    # pernah disimpan ke database maupun Excel.
+    if teks:
+        hasil["_panel_teks"] = teks[:20_000]
 
     if teks:
         hasil["sudah_diklaim"] = not info.get("klaim")
@@ -1060,6 +1067,11 @@ _FIELD_WARISAN = (
     # ruang komponen
     "email_lain", "tokopedia", "shopee", "marketplace_lain", "linkedin",
     "youtube", "whatsapp_lain", "website_utama", "kota",
+    # ruang nexstadia — hasil membaca website venue; dipertahankan saat run
+    # berikutnya tidak membuka websitenya
+    "cabor", "status_booking", "platform_booking", "jumlah_lapangan", "sinyal_venue",
+    # ruang nexaevent — bukti kelayakan venue dari run sebelumnya
+    "sinyal_acara", "kapasitas_est", "kelayakan_manual",
 )
 
 
@@ -1473,7 +1485,8 @@ async def _scrape_query(browser, ua, query, area_tag, max_results, params, cb,
             # setelah halaman detail dibaca.
             alasan = _syarat_non_kontak(baris, filters)
             if not alasan and filters.get("_kecualikan"):
-                alasan = komponen.dikecualikan(baris.get("kategori"),
+                alasan = (filters.get("_fn_kecualikan") or komponen.dikecualikan)(
+                                               baris.get("kategori"),
                                                baris.get("nama_bisnis"),
                                                filters["_kecualikan"])
             if alasan:
@@ -1647,7 +1660,9 @@ async def _async_main(params, cb, should_stop=None):
     search_targets = params.get("search_targets", [])
     max_results = int(params.get("max_results") or 20)
     pf = _profil(params)
-    if pf["nama"] == "komponen":
+    # Ruang prospek B2B (komponen & nexstadia) berbagi bawaan yang sama.
+    ruang_b2b = pf["nama"] in ("komponen", "nexstadia", "nexaevent")
+    if ruang_b2b:
         # Default ruang komponen: website tidak jadi syarat, rating/ulasan tidak
         # difilter kecuali diminta, halaman detail selalu dibuka (status aktif,
         # alamat lengkap, dan website hanya ada di sana).
@@ -1674,16 +1689,16 @@ async def _async_main(params, cb, should_stop=None):
         "_profil": pf["nama"],
         "_enrich": bool(opsi("enrich_website", True)),
         "_kecualikan": params.get("_kecualikan") or [],
+        "_fn_kecualikan": params.get("_fn_kecualikan"),
         # Cabang jaringan yang emailnya sudah dipakai lead lain tidak diambil
         # lagi — satu email cukup satu penawaran. Bawaan aktif di ruang komponen.
-        "lewati_email_ganda": bool(opsi("lewati_email_ganda",
-                                        pf["nama"] == "komponen")),
+        "lewati_email_ganda": bool(opsi("lewati_email_ganda", ruang_b2b)),
         # Klien Website: buang yang bukan calon pembeli saat scraping
         # (scrapers/kualitas.py) — Blogspot, fasilitas umum, nama generik,
         # listing hantu, cabang yang nomor WA/email-nya sudah dipakai.
         "saring_kualitas": bool(opsi("saring_kualitas", pf["nama"] == "webdev")),
     }
-    if pf["nama"] == "komponen" and not params.get("mode_kontak"):
+    if ruang_b2b and not params.get("mode_kontak"):
         filter_flags["mode_kontak"] = kontak.MODE_WA_ATAU_EMAIL
     if filter_flags["saring_kualitas"]:
         # Lead tanpa WA & email tidak bisa ditawari apa pun: mode kontak yang
@@ -2226,6 +2241,35 @@ PROFIL = {
                       ("kota", "LEAD PER KOTA"),
                       ("area_pencarian", "LEAD PER AREA")),
     },
+    "nexaevent": {
+        "nama": "nexaevent",
+        "nilai": nexaevent.nilai_lead,
+        "kolom": nexaevent.COLUMN_ORDER,
+        "sembunyikan": nexaevent.KOLOM_TERSEMBUNYI,
+        "prefix": "nexaevent",
+        "tier": nexaevent.URUTAN_TIER,
+        "label": {k: lbl for k, lbl, _ in nexaevent.KOLOM_EXPORT},
+        "ringkasan": (("tier", "LEAD PER PRIORITAS"),
+                      ("segmen", "VENDOR PER KATEGORI"),
+                      ("sumber", "VENDOR PER SUMBER"),
+                      ("kota", "VENDOR PER KOTA"),
+                      ("area_pencarian", "VENDOR PER AREA")),
+    },
+    "nexstadia": {
+        "nama": "nexstadia",
+        "nilai": nexstadia.nilai_lead,
+        "kolom": nexstadia.COLUMN_ORDER,
+        "sembunyikan": nexstadia.KOLOM_TERSEMBUNYI,
+        "prefix": "nexstadia",
+        "tier": nexstadia.URUTAN_TIER,
+        "label": {k: lbl for k, lbl, _ in nexstadia.KOLOM_EXPORT},
+        "ringkasan": (("tier", "LEAD PER PRIORITAS"),
+                      ("segmen", "LEAD PER SEGMEN"),
+                      ("status_booking", "CARA BOOKING SAAT INI"),
+                      ("paket_rekomendasi", "PAKET DISARANKAN"),
+                      ("kota", "LEAD PER KOTA"),
+                      ("area_pencarian", "LEAD PER AREA")),
+    },
 }
 
 
@@ -2374,4 +2418,87 @@ def run_scrape_komponen(params: dict, callback, should_stop=None) -> str:
         params["_kecualikan"] = komponen.daftar_kecualian(
             db_komponen.pengaturan().get("kategori_dikecualikan"))
     with db.ruang("komponen"):
-        return run_scrape(params, callback, should_stop)
+        hasil = run_scrape(params, callback, should_stop)
+    _validasi_ai_setelah_scraping(params.get("_run_id"), callback, should_stop)
+    return hasil
+
+
+def _validasi_ai_setelah_scraping(run_id, callback, should_stop=None, ruang="komponen"):
+    """
+    Validasi AI otomatis untuk lead BARU dari run ini (sakelar `ai_otomatis`
+    menu itu). Dijalankan setelah scraping selesai — bukan per listing — supaya
+    kecepatan scraping tidak turun. Galat apa pun di sini tidak menggagalkan
+    hasil scraping (lihat validasi_ai.setelah_scraping).
+    """
+    from scrapers import validasi_ai
+    validasi_ai.setelah_scraping(ruang, run_id, callback, should_stop)
+
+
+def run_scrape_webdev(params: dict, callback, should_stop=None) -> str:
+    """Run scraping menu Klien Website (ruang bawaan) + validasi AI lead baru."""
+    with db.ruang("webdev"):
+        hasil = run_scrape(params, callback, should_stop)
+    _validasi_ai_setelah_scraping(params.get("_run_id"), callback, should_stop, "webdev")
+    return hasil
+
+
+def run_scrape_nexstadia(params: dict, callback, should_stop=None) -> str:
+    """
+    Run scraping untuk ruang "nexstadia" (pemilik venue olahraga & mitra).
+
+    Pipeline sama dengan run_scrape_komponen: data ditulis ke data/nexstadia.db,
+    lead dinilai dengan scrapers/nexstadia.py (cabor, cara booking saat ini,
+    platform pesaing, paket), fasilitas umum & kategori tidak relevan dilewati
+    saat scraping, dan website venue dibuka untuk mendeteksi sistem booking.
+    """
+    import db_nexstadia
+    params["_profil"] = "nexstadia"
+    params["_fn_kecualikan"] = nexstadia.dikecualikan
+    if "_kecualikan" not in params:
+        params["_kecualikan"] = nexstadia.daftar_kecualian(
+            db_nexstadia.pengaturan().get("kategori_dikecualikan"))
+    with db.ruang("nexstadia"):
+        hasil = run_scrape(params, callback, should_stop)
+    # Saringan "Lead Siap BD" atas seluruh database setelah setiap run (juga
+    # run yang dihentikan): nomor WA ganda antar-cabang, email mati, listing
+    # hantu, skor minimal. Gagal di sini tidak boleh membuang hasil run.
+    try:
+        db_nexstadia.saring_kualitas(callback)
+    except Exception as e:
+        callback(None, f"⚠ Saringan Siap BD gagal: {type(e).__name__}: {e}", None)
+    # Validasi AI lead baru; antrean Siap BD dihitung ulang setelahnya
+    # (validasi_ai._setelah_batch) karena Siap BD wajib lolos AI.
+    _validasi_ai_setelah_scraping(params.get("_run_id"), callback, should_stop, "nexstadia")
+    return hasil
+
+
+def run_scrape_nexaevent(params: dict, callback, should_stop=None) -> str:
+    """
+    Run Google Maps untuk ruang "nexaevent" (calon vendor rekanan Nexa Event:
+    MUA, dekorasi, venue, WO, catering, ...). Rating bintang & jumlah ulasan
+    disimpan untuk direview sebelum vendor dihubungi.
+    """
+    import db_nexaevent
+    params["_profil"] = "nexaevent"
+    params["_fn_kecualikan"] = nexaevent.dikecualikan
+    # Setelan filter ketat venue dari form disimpan, supaya saringan setelah run
+    # (dan run berikutnya) memakai aturan yang sama.
+    ubah = {k: str(params[k]) for k in ("venue_ketat", "kapasitas_min") if k in params}
+    if "venue_ketat" in ubah:
+        ubah["venue_ketat"] = "1" if params["venue_ketat"] in (True, "1", 1, "true") else "0"
+    atur = db_nexaevent.simpan_pengaturan(ubah) if ubah else db_nexaevent.pengaturan()
+    if "_kecualikan" not in params:
+        daftar = nexaevent.daftar_kecualian(atur.get("kategori_dikecualikan"))
+        if atur.get("venue_ketat") == "1":
+            # Mode ketat: jaringan kafe/gerai & kios minuman tidak dibuka sama sekali.
+            daftar += ["rantai:" + r for r in nexaevent.daftar_rantai(atur.get("rantai_dikecualikan"))]
+            daftar.append("kios:1")
+        params["_kecualikan"] = daftar
+    with db.ruang("nexaevent"):
+        hasil = run_scrape(params, callback, should_stop)
+    try:
+        db_nexaevent.saring_kualitas(callback)
+    except Exception as e:
+        callback(None, f"⚠ Saringan kualitas gagal: {type(e).__name__}: {e}", None)
+    _validasi_ai_setelah_scraping(params.get("_run_id"), callback, should_stop, "nexaevent")
+    return hasil

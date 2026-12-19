@@ -215,10 +215,24 @@ async def perluas_varian(page, rows, *, keyword="", lex=None, maks_produk=MAKS_P
     """
     from .mp_api import saring_keyword
 
-    keluar, n_varian, n_dibuka = [], 0, 0
+    keluar, n_varian, n_dibuka, n_cache = [], 0, 0, 0
     for rec in rows or []:
-        if (berhenti and berhenti()) or n_dibuka >= maks_produk \
-                or rec.get("parent_key"):
+        if rec.get("parent_key"):
+            keluar.append(rec)
+            continue
+        # Listing yang variannya sudah dibaca hari ini: pakai baris varian dari
+        # DB, tanpa membuka halaman produknya lagi (dan tanpa memakan jatah
+        # `maks_produk`, karena tidak ada navigasi).
+        tersimpan = _varian_hari_ini(rec)
+        if len(tersimpan) >= 2:
+            varian = tersimpan
+            if keyword:
+                varian = saring_keyword(varian, keyword, lex) or varian
+            keluar.extend(varian)
+            n_varian += len(varian)
+            n_cache += 1
+            continue
+        if (berhenti and berhenti()) or n_dibuka >= maks_produk:
             keluar.append(rec)
             continue
         if pacer:
@@ -252,4 +266,28 @@ async def perluas_varian(page, rows, *, keyword="", lex=None, maks_produk=MAKS_P
         if cb:
             cb(None, f"  ↳ varian: '{(rec.get('nama_produk') or '')[:40]}' → "
                      f"{len(varian)} varian ({len(harga_beda)} harga berbeda)", 0)
+    if cb and n_cache:
+        cb(None, f"  ↳ varian {n_cache} produk diambil dari bacaan hari ini "
+                 f"(halaman produk tidak dibuka lagi)", 0)
     return keluar, n_varian
+
+
+def _varian_hari_ini(rec):
+    """Baris varian tersimpan hari ini untuk listing `rec`, dibentuk ulang
+    seperti keluaran `_rakit` supaya bisa langsung dipakai pemanggil."""
+    try:
+        import db
+        tersimpan = db.mp_varian_hari_ini(rec.get("product_key"))
+    except Exception:
+        return []
+    keluar = []
+    for v in tersimpan:
+        baris = dict(rec)
+        for k in ("product_key", "parent_key", "item_id", "nama_produk",
+                  "varian_toko", "url", "harga", "harga_coret", "diskon_persen",
+                  "stok", "sumber"):
+            if v.get(k) is not None:
+                baris[k] = v[k]
+        baris["sumber"] = v.get("sumber") or f"{rec.get('sumber') or 'api'}+varian"
+        keluar.append(baris)
+    return keluar

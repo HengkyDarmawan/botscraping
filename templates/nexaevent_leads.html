@@ -1,0 +1,805 @@
+{% extends "base.html" %}
+{% block title %}Review Vendor — Nexa Event{% endblock %}
+{% block page_title %}<i class="bi bi-clipboard-check me-2" style="color:#c2255c"></i>Review &amp; Kontak Vendor — Nexa Event{% endblock %}
+
+{% import "_ai_macro.html" as aim with context %}
+{% macro qs(hal) -%}
+?{{ dict(args, hal=hal)|urlencode }}
+{%- endmacro %}
+{% set kelas_review = {'Belum direview': 'review-belum', 'Disetujui': 'review-ok', 'Ditolak': 'review-tolak'} %}
+{% set kelas_sumber = {'Google Maps': 'sumber-maps', 'Threads': 'sumber-threads', 'Manual': 'sumber-manual'} %}
+{% set kelas_layak = {'Layak': 'bg-success', 'Perlu dicek': 'bg-warning text-dark', 'Tidak layak': 'bg-secondary'} %}
+
+{% block content %}
+<div class="row g-3 mb-3">
+  {% for label, nilai, warna, link in [
+      ('Vendor tersimpan', stats.total, '#c2255c', '/nexaevent/leads'),
+      ('Perlu direview', stats.perlu_review, '#f59f00', '/nexaevent/leads?tab=review'),
+      ('Disetujui, belum dihubungi', stats.siap_kontak, '#2b8a3e', '/nexaevent/leads?tab=disetujui'),
+      ('Follow-up hari ini', stats.follow_up_hari_ini, '#fd7e14', '/nexaevent/leads?tab=fu&urut=follow_up')] %}
+  <div class="col-6 col-lg-3">
+    <a href="{{ link }}" class="text-decoration-none text-reset">
+      <div class="stat-card" style="border-left-color: {{ warna }}">
+        <div class="stat-num">{{ nilai }}</div><div class="stat-label">{{ label }}</div>
+      </div>
+    </a>
+  </div>
+  {% endfor %}
+</div>
+
+{% if f.disaring %}
+<div class="alert alert-secondary d-flex align-items-center gap-2 py-2 mb-3" style="font-size:.85rem">
+  <i class="bi bi-funnel-fill"></i>
+  <span>Menampilkan <strong>venue yang disembunyikan filter ketat</strong> (tidak layak untuk acara). Bila ternyata layak,
+    ubah kelayakannya ke <strong>Layak</strong> atau <strong>Perlu dicek</strong> di kolom Vendor: venue itu kembali ke antrean review.</span>
+  <a href="/nexaevent/leads" class="btn btn-sm btn-outline-secondary ms-auto">Kembali</a>
+</div>
+{% elif stats.venue_disaring %}
+<div class="small text-muted mb-2"><i class="bi bi-funnel me-1"></i>{{ stats.venue_disaring }} venue disembunyikan filter ketat
+  (gerai jaringan / kafe-resto tanpa bukti ruang acara). <a href="/nexaevent/leads?disaring=1">Lihat &amp; periksa</a></div>
+{% endif %}
+
+<div class="alert alert-light border d-flex flex-wrap align-items-center gap-2 py-2 mb-3" style="font-size:.82rem">
+  <i class="bi bi-info-circle text-primary"></i>
+  <span><strong>Alur:</strong> cek bintang/ulasan atau followers, buka link Maps/Threads/IG bila perlu →
+    <span class="text-success fw-semibold">Setujui</span> atau <span class="text-secondary fw-semibold">Tolak</span> →
+    tombol WA &amp; template pesan baru aktif untuk vendor yang disetujui.</span>
+  <span class="ms-auto d-flex align-items-center gap-1">
+    <label for="reviewer" class="text-nowrap">Reviewer:</label>
+    <input id="reviewer" class="form-control form-control-sm" style="width:150px" value="{{ reviewer }}" placeholder="nama Anda">
+  </span>
+</div>
+
+<div class="card mb-3">
+  <div class="card-body py-3">
+    <form method="get" class="row g-2 align-items-end">
+      <div class="col-6 col-md-3">
+        <label class="form-label mb-1">Cari nama / bio / kontak</label>
+        <input type="text" name="q" class="form-control form-control-sm" value="{{ f.q or '' }}" placeholder="mis. MUA">
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Kategori vendor</label>
+        <select name="segmen" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          {% for s in opsi_segmen %}<option value="{{ s }}" {% if f.segmen == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Sumber</label>
+        <select name="sumber" class="form-select form-select-sm">
+          {% for v in ['', 'Google Maps', 'Threads', 'Manual'] %}
+          <option value="{{ v }}" {% if (f.sumber or '') == v %}selected{% endif %}>{{ v or 'Semua' }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">⭐ Bintang minimal</label>
+        <select name="bintang" class="form-select form-select-sm">
+          {% for v, l in [('', 'Semua'), ('3.5', '≥ 3.5'), ('4', '≥ 4.0'), ('4.5', '≥ 4.5'), ('4.8', '≥ 4.8')] %}
+          <option value="{{ v }}" {% if (f.rating_min or '') == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-1">
+        <label class="form-label mb-1">Ulasan ≥</label>
+        <input type="number" name="ulasan" min="0" class="form-control form-control-sm" value="{{ f.ulasan_min or '' }}">
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Followers Threads ≥</label>
+        <input type="number" name="followers" min="0" class="form-control form-control-sm" value="{{ f.followers_min or '' }}">
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">🏛 Kelayakan venue</label>
+        <select name="kelayakan" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          {% for k in opsi_kelayakan %}<option value="{{ k }}" {% if f.kelayakan == k %}selected{% endif %}>{{ k }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Jenis venue</label>
+        <select name="jenis" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          {% for k in opsi_jenis %}<option value="{{ k }}" {% if f.jenis_venue == k %}selected{% endif %}>{{ k }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-1">
+        <label class="form-label mb-1">Kapasitas ≥</label>
+        <input type="number" name="kapasitas" min="0" class="form-control form-control-sm" value="{{ f.kapasitas_min or '' }}">
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Kota</label>
+        <select name="kota" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          {% for k in opsi_kota %}<option value="{{ k }}" {% if f.kota == k %}selected{% endif %}>{{ k }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Status review</label>
+        <select name="review" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          {% for s in opsi_review %}<option value="{{ s }}" {% if f.status_review == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Status kontak</label>
+        <select name="status" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          {% for s in opsi_status %}<option value="{{ s }}" {% if f.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Kontak</label>
+        <select name="kontak" class="form-select form-select-sm">
+          {% for v, l in [('', 'Semua'), ('wa', 'Punya WhatsApp'), ('email', 'Punya email'),
+                          ('wa_atau_email', 'WA atau email'), ('tanpa', 'Tanpa WA & email')] %}
+          <option value="{{ v }}" {% if (f.kontak or '') == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Duplikat</label>
+        <select name="duplikat" class="form-select form-select-sm">
+          {% for v, l in [('', 'Semua'), ('tidak', 'Sembunyikan duplikat'), ('ya', 'Hanya duplikat')] %}
+          <option value="{{ v }}" {% if (f.duplikat or '') == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        {{ aim.filter_ai(f.ai) }}
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Urutkan</label>
+        <select name="urut" class="form-select form-select-sm">
+          {% for v, l in [('skor','Skor'),('bintang','Bintang tertinggi'),('ulasan','Ulasan terbanyak'),('followers','Followers terbanyak'),
+                          ('terbaru','Terbaru'),('dihubungi','Terakhir dihubungi'),('follow_up','Jadwal follow-up'),('nama','Nama A-Z')] %}
+          <option value="{{ v }}" {% if urut == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select>
+      </div>
+      {% if f.run %}<input type="hidden" name="run" value="{{ f.run }}">{% endif %}
+      {% if f.tab %}<input type="hidden" name="tab" value="{{ f.tab }}">{% endif %}
+      {% if f.disaring %}<input type="hidden" name="disaring" value="1">{% endif %}
+      <div class="col-12 col-md-2 d-flex gap-2 justify-content-md-end ms-auto">
+        <button type="submit" class="btn btn-sm text-white" style="background:#c2255c"><i class="bi bi-funnel me-1"></i>Terapkan</button>
+        <a href="/nexaevent/leads{% if f.tab %}?tab={{ f.tab }}{% endif %}" class="btn btn-outline-secondary btn-sm">Reset</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+{{ aim.progres() }}
+
+{% include "_tab_leads.html" %}
+{% if tab_aktif == 'ai_setujui' %}
+<div class="alert alert-light border small py-2 mb-2"><i class="bi bi-robot me-1"></i>
+  Vendor yang dinilai AI valid & aktif tapi belum direview. Periksa sekilas lalu tekan <strong>Setujui rekomendasi AI</strong>
+  (semua di tab ini) atau setujui satu per satu. Vendor yang jelas tidak valid sudah otomatis ditolak AI (tab Ditolak, bisa dikembalikan).</div>
+{% elif tab_aktif == 'disetujui' %}
+<div class="alert alert-light border small py-2 mb-2"><i class="bi bi-info-circle me-1"></i>
+  Setelah WA/DM terkirim, vendor pindah ke tab <a href="?tab=dihubungi"><strong>Sudah dihubungi · atur meeting</strong></a>.
+  Bila vendor setuju bertemu, tekan <strong>Set meeting</strong> di baris vendor (bisa juga langsung dari tab ini).</div>
+{% elif tab_aktif == 'dihubungi' %}
+<div class="alert alert-light border small py-2 mb-2"><i class="bi bi-calendar-plus me-1"></i>
+  Vendor yang sudah dihubungi. Sudah sepakat ketemu? Tekan <strong>Set meeting</strong> → isi tanggal &amp; jam → otomatis masuk
+  <a href="/nexaevent/kunjungan">Rencana Kunjungan</a> hari itu, rutenya tinggal disusun.</div>
+{% elif tab_aktif == 'meeting' %}
+<div class="alert alert-light border small py-2 mb-2"><i class="bi bi-calendar-check me-1"></i>
+  Vendor dengan jadwal kunjungan mendatang. Klik badge tanggal untuk membuka rute hari itu.</div>
+{% endif %}
+<div class="card">
+  <div class="card-header bg-white d-flex flex-wrap gap-2 justify-content-between align-items-center">
+    <span><strong>{{ total }}</strong> vendor cocok · <span id="jmlPilih">0</span> dipilih</span>
+    <div class="d-flex flex-wrap gap-2">
+      <button class="btn btn-success btn-sm aksi-pilih" disabled onclick="Review.massal('Disetujui')"><i class="bi bi-check2-circle me-1"></i>Setujui terpilih</button>
+      <button class="btn btn-outline-secondary btn-sm aksi-pilih" disabled onclick="Review.massal('Ditolak')"><i class="bi bi-x-circle me-1"></i>Tolak terpilih</button>
+      <button class="btn btn-outline-warning btn-sm aksi-pilih" disabled onclick="Review.massal('Belum direview')"><i class="bi bi-arrow-counterclockwise me-1"></i>Kembalikan ke review</button>
+      <button class="btn btn-sm text-white aksi-pilih" style="background:#c2255c" disabled onclick="Kunjungan.buka()" title="Masukkan vendor disetujui yang dicentang ke rencana kunjungan 1 hari (rute & jam otomatis)"><i class="bi bi-signpost-split me-1"></i>Rencanakan kunjungan</button>
+      <span class="vr"></span>
+      {{ aim.toolbar(tab_aktif) }}
+      <span class="vr"></span>
+      <button class="btn btn-outline-success btn-sm" onclick="bukaExport()"><i class="bi bi-file-earmark-excel me-1"></i>Export</button>
+      <button class="btn btn-outline-primary btn-sm" onclick="FormLead.tambah()"><i class="bi bi-plus-lg me-1"></i>Tambah manual</button>
+      <button class="btn btn-outline-secondary btn-sm" onclick="Pengaturan.buka()"><i class="bi bi-gear me-1"></i>Pengaturan pesan</button>
+      <button class="btn btn-outline-secondary btn-sm" onclick="saringUlang(this)" title="Tandai ulang duplikat Maps↔Threads & cek email"><i class="bi bi-shield-check me-1"></i>Cek duplikat</button>
+      <button class="btn btn-outline-secondary btn-sm" onclick="nilaiUlang(this)" title="Nilai ulang kategori, kelayakan venue, & skor semua vendor dengan aturan terbaru"><i class="bi bi-arrow-repeat me-1"></i>Hitung ulang</button>
+      <button class="btn btn-outline-warning btn-sm" data-pin-massal="1" disabled><i class="bi bi-star-fill me-1"></i>Pin</button>
+      <button class="btn btn-outline-secondary btn-sm d-none" data-pin-massal="0" disabled>Lepas pin</button>
+      <button class="btn btn-outline-danger btn-sm aksi-pilih" disabled onclick="Hapus.terpilih()"><i class="bi bi-trash me-1"></i>Hapus</button>
+      <button class="btn btn-outline-danger btn-sm" onclick="Hapus.semua()" {% if not total %}disabled{% endif %}><i class="bi bi-trash3 me-1"></i><span id="lblHapusSemua">Hapus semua</span></button>
+    </div>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0 table-results">
+      <thead>
+        <tr>
+          <th style="width:28px"><input type="checkbox" class="form-check-input" id="pilihSemua"></th>
+          <th style="min-width:120px">Reputasi</th>
+          <th>Vendor</th>
+          <th>Kontak &amp; tautan</th>
+          <th style="min-width:170px">Review</th>
+          <th style="min-width:170px">Kontak (setelah disetujui)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for l in leads %}
+        {% set ok = l.status_review == 'Disetujui' %}
+        <tr data-key="{{ l.place_key }}" data-nama="{{ l.nama_bisnis or '' }}" data-dipin="{{ 1 if l.dipin else 0 }}" data-review="{{ l.status_review or 'Belum direview' }}"
+            class="{% if l.status_review == 'Ditolak' %}baris-tolak{% endif %}">
+          <td><input type="checkbox" class="form-check-input pilih-baris"></td>
+          <td>
+            {% if l.rating %}
+              <div class="bintang" title="{{ l.rating }} dari 5">{{ l.bintang }}</div>
+              <div><span class="angka-bintang">{{ '%.1f'|format(l.rating|float) }}</span>
+                <small class="text-muted">{% if l.jumlah_ulasan is not none %}({{ l.jumlah_ulasan }} ulasan){% else %}(ulasan ?){% endif %}</small></div>
+            {% elif l.sumber == 'Google Maps' %}
+              <div class="text-muted small">Belum ada bintang</div>
+            {% endif %}
+            {% if l.threads_followers is not none and l.threads_username %}
+              <div class="small"><i class="bi bi-people-fill"></i> <strong>{{ '{:,}'.format(l.threads_followers|int).replace(',', '.') }}</strong> followers
+                {% if l.threads_verified %}<i class="bi bi-patch-check-fill text-primary" title="Terverifikasi"></i>{% endif %}</div>
+            {% endif %}
+            <div class="mt-1"><span class="tier-badge tier-{{ l.tier or 'Rendah' }}">{{ l.skor_pembeli or 0 }}</span>
+              <button type="button" class="btn btn-link btn-sm p-0 btn-pin"></button></div>
+          </td>
+          <td style="max-width:320px">
+            <div class="fw-semibold nama-lead">{{ l.nama_bisnis or '-' }}</div>
+            <div class="d-flex flex-wrap gap-1 align-items-center mt-1">
+              <span class="sumber-badge {{ kelas_sumber.get(l.sumber, 'sumber-manual') }}">{{ l.sumber or '-' }}</span>
+              <span class="badge" style="background:#fff0f6;color:#c2255c;font-size:.65rem">{{ l.segmen or 'Lainnya' }}</span>
+              {% if l.kategori %}<small class="text-muted">{{ l.kategori }}</small>{% endif %}
+            </div>
+            {% if l.segmen == 'Venue & Gedung' %}
+            <div class="border rounded px-2 py-1 my-1" style="font-size:.72rem;background:#fcfcfd">
+              <div class="d-flex align-items-center gap-1 flex-wrap">
+                <span class="badge {{ kelas_layak.get(l.kelayakan_venue, 'bg-light text-dark') }} info-layak">🏛 {{ l.kelayakan_venue or 'Belum dinilai' }}</span>
+                {% if l.kelayakan_manual %}<span class="text-muted" title="Ditetapkan reviewer">(manual)</span>{% endif %}
+                <span class="text-muted">{{ l.jenis_venue or '' }}</span>
+                {% if l.kapasitas_est %}<span class="fw-semibold">· ±{{ l.kapasitas_est }} orang</span>{% endif %}
+                <select class="form-select form-select-sm ms-auto py-0 set-layak" style="width:auto;font-size:.7rem" title="Tetapkan kelayakan manual">
+                  <option value="">Otomatis</option>
+                  {% for k in opsi_kelayakan %}<option value="{{ k }}" {% if l.kelayakan_manual == k %}selected{% endif %}>{{ k }}</option>{% endfor %}
+                </select>
+              </div>
+              {% if l.alasan_venue %}<div class="text-muted info-alasan-venue">{{ l.alasan_venue }}</div>{% endif %}
+            </div>
+            {% endif %}
+            <small class="text-muted d-block"><i class="bi bi-geo-alt"></i> {{ l.kota or l.area_pencarian or '-' }}
+              {% if l.kata_kunci %}· "{{ l.kata_kunci }}"{% endif %}</small>
+            {% if l.threads_bio %}<small class="d-block text-truncate" style="max-width:320px;font-size:.72rem" title="{{ l.threads_bio }}">💬 {{ l.threads_bio }}</small>{% endif %}
+            {% if l.alamat %}<small class="d-block text-muted text-truncate" style="max-width:320px;font-size:.7rem" title="{{ l.alamat }}">{{ l.alamat }}</small>{% endif %}
+            {% if l.duplikat_dari %}<small class="d-block text-danger" style="font-size:.7rem"><i class="bi bi-files"></i> Duplikat dari: {{ l.duplikat_dari }}</small>{% endif %}
+            {% if l.alasan_pitch %}<small class="d-block text-muted text-truncate" style="max-width:320px;font-size:.68rem" title="{{ l.alasan_pitch }}">{{ l.alasan_pitch }}</small>{% endif %}
+          </td>
+          <td style="font-size:.8rem">
+            {% if l.nomor_wa %}<div class="text-nowrap"><i class="bi bi-whatsapp text-success"></i> {{ l.nomor_wa }}</div>{% endif %}
+            {% if l.telepon and (not l.nomor_wa or l.telepon[-6:] != l.nomor_wa[-6:]) %}<div class="text-nowrap text-muted"><i class="bi bi-telephone"></i> {{ l.telepon }}</div>{% endif %}
+            {% for e in l.email_semua[:2] %}<div class="text-nowrap"><i class="bi bi-envelope"></i> {{ e }}</div>{% endfor %}
+            <div class="fs-6 mt-1 text-nowrap">
+              {% if l.source_url and l.source_url.startswith('http') and l.sumber != 'Threads' %}<a href="{{ l.source_url }}" target="_blank" rel="noopener" title="Lihat ulasan di Google Maps" class="me-1"><i class="bi bi-geo-alt-fill text-danger"></i></a>{% endif %}
+              {% if l.threads_url %}<a href="{{ l.threads_url }}" target="_blank" rel="noopener" title="Threads @{{ l.threads_username }}" class="me-1 text-dark"><i class="bi bi-threads"></i></a>{% endif %}
+              {% for kol, ikon, judul in [('instagram','bi-instagram','Instagram'),('website_utama','bi-globe','Website'),('link_bio','bi-link-45deg','Link di bio'),('tiktok','bi-tiktok','TikTok'),('facebook','bi-facebook','Facebook')] %}
+                {% if l[kol] %}<a href="{{ l[kol] }}" target="_blank" rel="noopener" title="{{ judul }}: {{ l[kol] }}" class="me-1"><i class="bi {{ ikon }}"></i></a>{% endif %}
+              {% endfor %}
+            </div>
+            <div class="mt-1">{{ aim.badge(l) }}</div>
+            {% if l.nama_gmaps and l.nama_gmaps != l.nama_bisnis %}
+            <small class="text-muted d-block text-truncate" style="max-width:300px;font-size:.68rem" title="{{ l.nama_gmaps }}">Nama asli: {{ l.nama_gmaps }}</small>
+            {% endif %}
+          </td>
+          <td>
+            <span class="review-badge {{ kelas_review.get(l.status_review or 'Belum direview') }} info-review">{{ l.status_review or 'Belum direview' }}</span>
+            {% if l.direview_oleh %}<small class="text-muted d-block" style="font-size:.66rem">oleh {{ l.direview_oleh }} · {{ l.tanggal_review }}</small>{% endif %}
+            <div class="btn-group btn-group-sm mt-1">
+              <button class="btn btn-outline-success btn-review" data-status="Disetujui" title="Setujui: boleh dihubungi"><i class="bi bi-check-lg"></i></button>
+              <button class="btn btn-outline-secondary btn-review" data-status="Ditolak" title="Tolak"><i class="bi bi-x-lg"></i></button>
+              <button class="btn btn-outline-warning btn-review" data-status="Belum direview" title="Kembalikan ke antrean review"><i class="bi bi-arrow-counterclockwise"></i></button>
+              <button class="btn btn-outline-primary btn-ai" title="Hasil & bukti validasi AI"><i class="bi bi-robot"></i></button>
+            </div>
+            <input type="text" class="form-control form-control-sm mt-1 catatan-review" placeholder="Catatan review..."
+                   value="{{ l.catatan_review or '' }}" style="font-size:.75rem">
+          </td>
+          <td>
+            <div class="area-kontak {% if not ok %}opacity-50{% endif %}">
+              <div class="d-flex gap-1 mb-1">
+                <button class="btn btn-success btn-sm btn-pesan flex-grow-1" data-tab="wa" {% if not ok or not l.nomor_wa %}disabled{% endif %}
+                        data-butuh-wa="{{ 1 if l.nomor_wa else 0 }}"><i class="bi bi-whatsapp"></i> WA</button>
+                <button class="btn btn-outline-dark btn-sm btn-pesan" data-tab="dm" {% if not ok %}disabled{% endif %} title="Template DM Threads/IG"><i class="bi bi-chat-dots"></i></button>
+                <button class="btn btn-outline-primary btn-sm btn-pesan" data-tab="pembuka" {% if not ok %}disabled{% endif %} title="Template email & follow-up"><i class="bi bi-envelope-paper"></i></button>
+              </div>
+              <select class="form-select form-select-sm mb-1 crm" data-field="status" {% if not ok %}disabled{% endif %}>
+                {% for s in opsi_status %}<option value="{{ s }}" {% if (l.status_leads or 'Belum Dihubungi') == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+              </select>
+              <input type="date" class="form-control form-control-sm mb-1 crm" data-field="tanggal_follow_up" value="{{ l.tanggal_follow_up or '' }}" {% if not ok %}disabled{% endif %}>
+              <input type="text" class="form-control form-control-sm crm" data-field="catatan" placeholder="Catatan kontak..." value="{{ l.catatan or '' }}">
+              <small class="text-muted info-kontak" style="font-size:.66rem">{% if l.tanggal_dihubungi %}Dihubungi {{ l.tanggal_dihubungi }}{% endif %}</small>
+              {{ aim.hasil_kontak(l) }}
+              {% set m = meeting.get(l.place_key) %}
+              <div class="kotak-meeting mt-1" data-meeting='{{ (m or {})|tojson|forceescape }}'>
+                <a class="badge bg-success text-decoration-none info-meeting {% if not m %}d-none{% endif %}" href="{% if m %}/nexaevent/kunjungan/{{ m.rencana_id }}{% endif %}"
+                   title="Buka rencana kunjungan hari itu"><i class="bi bi-calendar-check me-1"></i><span>{% if m %}{{ m.hari[:3] }}, {{ m.tanggal_teks.rsplit(' ', 1)[0] }} · {{ m.jam }}{% endif %}</span></a>
+                <button class="btn btn-outline-success btn-sm py-0 px-1 btn-meeting" {% if not ok %}disabled{% endif %} style="font-size:.72rem"
+                        title="Vendor setuju bertemu? Isi tanggal & jam → otomatis masuk Rencana Kunjungan hari itu">
+                  <i class="bi bi-calendar-plus"></i> <span>{{ 'Ubah meeting' if m else 'Set meeting' }}</span></button>
+              </div>
+            </div>
+            <div class="mt-1">
+              <button class="btn btn-link btn-sm p-0 me-2 btn-edit" title="Edit"><i class="bi bi-pencil"></i></button>
+              <button class="btn btn-link btn-sm p-0 text-danger btn-hapus" title="Hapus"><i class="bi bi-trash"></i></button>
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="text-center text-muted py-5">Belum ada vendor yang cocok.
+          Jalankan <a href="/nexaevent">Scraper Vendor</a> (Google Maps atau Threads) dulu, atau longgarkan filternya.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if total_halaman > 1 %}
+  <div class="card-footer bg-white d-flex justify-content-between align-items-center">
+    <a href="{{ qs(halaman - 1) }}" class="btn btn-outline-secondary btn-sm {% if halaman <= 1 %}disabled{% endif %}"><i class="bi bi-chevron-left"></i> Sebelumnya</a>
+    <small class="text-muted">Halaman {{ halaman }} / {{ total_halaman }}</small>
+    <a href="{{ qs(halaman + 1) }}" class="btn btn-outline-secondary btn-sm {% if halaman >= total_halaman %}disabled{% endif %}">Berikutnya <i class="bi bi-chevron-right"></i></a>
+  </div>
+  {% endif %}
+</div>
+
+<!-- Hapus -->
+<div class="modal fade" id="hapusModal" tabindex="-1">
+  <div class="modal-dialog"><div class="modal-content">
+    <div class="modal-header bg-danger text-white"><h5 class="modal-title"><i class="bi bi-trash me-2"></i>Hapus vendor</h5>
+      <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+    <div class="modal-body">
+      <p id="hpInfo"></p>
+      <div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="hpJangan">
+        <label class="form-check-label" for="hpJangan"><strong>Jangan ambil lagi</strong> saat scraping berikutnya</label></div>
+      <div id="hpSemua" class="d-none">
+        <div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="hpLewati">
+          <label class="form-check-label" for="hpLewati">Kosongkan juga daftar yang dilewati (reset total)</label></div>
+        <label class="form-label mb-1" for="hpKonfirmasi">Ketik <code>HAPUS</code> untuk konfirmasi</label>
+        <input class="form-control" id="hpKonfirmasi" autocomplete="off">
+      </div>
+      <div id="hpGalat" class="text-danger small mt-2"></div>
+    </div>
+    <div class="modal-footer"><button class="btn btn-outline-secondary" data-bs-dismiss="modal">Batal</button>
+      <button class="btn btn-danger" id="hpJalan">Hapus</button></div>
+  </div></div>
+</div>
+
+<!-- Pengaturan pesan -->
+<div class="modal fade" id="pengaturanModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable"><div class="modal-content">
+    <div class="modal-header"><h5 class="modal-title"><i class="bi bi-gear me-2"></i>Pengaturan Pesan Kerja Sama</h5>
+      <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+    <div class="modal-body">
+      <div class="row g-2 mb-2">
+        <div class="col-md-3"><label class="form-label mb-1">Nama pengirim</label><input class="form-control form-control-sm pp" data-k="pengirim"></div>
+        <div class="col-md-3"><label class="form-label mb-1">Jabatan</label><input class="form-control form-control-sm pp" data-k="jabatan"></div>
+        <div class="col-md-3"><label class="form-label mb-1">WA pengirim</label><input class="form-control form-control-sm pp" data-k="wa_pengirim"></div>
+        <div class="col-md-3"><label class="form-label mb-1">Email pengirim</label><input class="form-control form-control-sm pp" data-k="email_pengirim"></div>
+        <div class="col-md-8"><label class="form-label mb-1">Tentang Nexa Event (satu kalimat)</label><input class="form-control form-control-sm pp" data-k="tentang"></div>
+        <div class="col-md-4"><label class="form-label mb-1">Link profil / portofolio</label><input class="form-control form-control-sm pp" data-k="link"></div>
+        <div class="col-md-2"><label class="form-label mb-1">FU 1 (hari)</label><input type="number" min="1" class="form-control form-control-sm pp" data-k="fu1_hari"></div>
+        <div class="col-md-2"><label class="form-label mb-1">FU 2 (hari)</label><input type="number" min="1" class="form-control form-control-sm pp" data-k="fu2_hari"></div>
+        <div class="col-md-3"><label class="form-label mb-1">Cek email (MX) setelah run</label>
+          <select class="form-select form-select-sm pp" data-k="cek_email"><option value="1">Ya</option><option value="0">Tidak</option></select></div>
+      </div>
+      <div class="small text-muted mb-2" id="ppPlaceholder"></div>
+      <div class="row g-2">
+        <div class="col-md-6"><label class="form-label mb-1">WhatsApp pertama</label><textarea class="form-control form-control-sm font-monospace pp" data-k="tpl_wa" rows="7"></textarea></div>
+        <div class="col-md-6"><label class="form-label mb-1">DM Threads / Instagram</label><textarea class="form-control form-control-sm font-monospace pp" data-k="tpl_dm" rows="7"></textarea></div>
+        <div class="col-12"><label class="form-label mb-1">Subject email</label><input class="form-control form-control-sm font-monospace pp" data-k="tpl_email_subject"></div>
+        <div class="col-12"><label class="form-label mb-1">Email pembuka</label><textarea class="form-control form-control-sm font-monospace pp" data-k="tpl_email" rows="10"></textarea></div>
+        <div class="col-md-6"><label class="form-label mb-1">Follow-up 1</label><textarea class="form-control form-control-sm font-monospace pp" data-k="tpl_fu1" rows="5"></textarea></div>
+        <div class="col-md-6"><label class="form-label mb-1">Follow-up 2</label><textarea class="form-control form-control-sm font-monospace pp" data-k="tpl_fu2" rows="5"></textarea></div>
+        <div class="col-md-3"><label class="form-label mb-1 fw-semibold">🏛 Filter ketat venue</label>
+          <select class="form-select form-select-sm pp" data-k="venue_ketat"><option value="1">Aktif (disarankan)</option><option value="0">Nonaktif</option></select></div>
+        <div class="col-md-3"><label class="form-label mb-1 fw-semibold">Kapasitas minimal acara (orang)</label>
+          <input type="number" min="10" class="form-control form-control-sm pp" data-k="kapasitas_min"></div>
+        <div class="col-md-6"><label class="form-label mb-1 fw-semibold">Jaringan kafe/resto/gerai yang bukan venue</label>
+          <textarea class="form-control form-control-sm pp" data-k="rantai_dikecualikan" rows="3"></textarea>
+          <div class="form-text" style="font-size:.7rem">Pisahkan dengan koma (dicocokkan per kata di nama bisnis). Mengubah ini menilai ulang semua venue.</div></div>
+        <div class="col-12"><label class="form-label mb-1">Kategori Google Maps yang dilewati saat scraping</label>
+          <textarea class="form-control form-control-sm pp" data-k="kategori_dikecualikan" rows="2"></textarea></div>
+      </div>
+      <div id="atGalat" class="text-danger small mt-2"></div>
+    </div>
+    <div class="modal-footer"><button class="btn btn-success" onclick="Pengaturan.simpan()">Simpan</button></div>
+  </div></div>
+</div>
+
+<!-- Tambah / edit -->
+<div class="modal fade" id="leadModal" tabindex="-1">
+  <div class="modal-dialog modal-lg"><div class="modal-content">
+    <div class="modal-header"><h5 class="modal-title" id="flJudul"></h5><button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+    <div class="modal-body">
+      <div class="row g-2">
+        <div class="col-md-8"><label class="form-label mb-1">Nama vendor <span class="text-danger">*</span></label><input class="form-control form-control-sm" data-kolom="nama_bisnis" id="fl_nama_bisnis"></div>
+        <div class="col-md-4"><label class="form-label mb-1">Kategori vendor</label>
+          <select class="form-select form-select-sm" data-kolom="segmen"><option value="">Otomatis</option>
+            {% for s in opsi_kategori_edit %}<option value="{{ s }}">{{ s }}</option>{% endfor %}</select></div>
+        <div class="col-md-6"><label class="form-label mb-1">Kategori / jenis usaha</label><input class="form-control form-control-sm" data-kolom="kategori"></div>
+        <div class="col-md-6"><label class="form-label mb-1">Kota</label><input class="form-control form-control-sm" data-kolom="kota"></div>
+        <div class="col-12"><label class="form-label mb-1">Alamat</label><input class="form-control form-control-sm" data-kolom="alamat"></div>
+        <div class="col-md-6"><label class="form-label mb-1">Telepon / WhatsApp</label><input class="form-control form-control-sm" data-kolom="telepon"></div>
+        <div class="col-md-6"><label class="form-label mb-1">Nama PIC</label><input class="form-control form-control-sm" data-kolom="nama_pic"></div>
+        <div class="col-md-6"><label class="form-label mb-1">Email</label><input class="form-control form-control-sm" data-kolom="email"></div>
+        <div class="col-md-6"><label class="form-label mb-1">Instagram</label><input class="form-control form-control-sm" data-kolom="instagram" placeholder="@akun atau URL"></div>
+        <div class="col-12"><label class="form-label mb-1">Website / portofolio</label><input class="form-control form-control-sm" data-kolom="website"></div>
+      </div>
+      <div id="flPeringatan" class="alert alert-warning py-2 small mt-2 d-none"></div>
+      <div id="flGalat" class="text-danger small mt-2"></div>
+    </div>
+    <div class="modal-footer"><button class="btn btn-outline-secondary" data-bs-dismiss="modal">Batal</button>
+      <button class="btn btn-warning d-none" id="flPaksa">Simpan tetap</button>
+      <button class="btn btn-success" id="flSimpan">Simpan</button></div>
+  </div></div>
+</div>
+
+<!-- Rencanakan kunjungan -->
+<div class="modal fade" id="kunjModal" tabindex="-1">
+  <div class="modal-dialog"><div class="modal-content">
+    <div class="modal-header"><h5 class="modal-title"><i class="bi bi-signpost-split me-2" style="color:#c2255c"></i>Rencanakan kunjungan</h5>
+      <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+    <div class="modal-body">
+      <p class="small mb-2" id="kjInfo"></p>
+      <label class="form-label mb-1">Masukkan ke</label>
+      <select id="kjRencana" class="form-select form-select-sm mb-2"></select>
+      <div id="kjBaru">
+        <div class="row g-2">
+          <div class="col-6"><label class="form-label mb-1 small">Tanggal</label><input type="date" id="kjTanggal" class="form-control form-control-sm"></div>
+          <div class="col-6"><label class="form-label mb-1 small">Petugas</label><input id="kjPetugas" class="form-control form-control-sm" placeholder="nama di pesan WA"></div>
+        </div>
+      </div>
+      <div class="form-text">Hanya vendor berstatus <em>Disetujui</em> yang masuk. Urutan &amp; jam disusun di halaman rencana.</div>
+      <div id="kjGalat" class="text-danger small mt-1"></div>
+    </div>
+    <div class="modal-footer"><button class="btn text-white" style="background:#c2255c" onclick="Kunjungan.simpan(this)">Lanjut ke rencana</button></div>
+  </div></div>
+</div>
+
+<!-- Set meeting -->
+<div class="modal fade" id="meetModal" tabindex="-1">
+  <div class="modal-dialog"><div class="modal-content">
+    <div class="modal-header"><h5 class="modal-title"><i class="bi bi-calendar-plus text-success me-2"></i>Set meeting — <span id="mtNama"></span></h5>
+      <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+    <div class="modal-body">
+      <div class="alert alert-success py-2 small d-none" id="mtLama"></div>
+      <div class="row g-2">
+        <div class="col-6"><label class="form-label mb-1">Tanggal</label><input type="date" id="mtTanggal" class="form-control form-control-sm"></div>
+        <div class="col-3"><label class="form-label mb-1">Jam</label><input id="mtJam" class="form-control form-control-sm" placeholder="10:30"></div>
+        <div class="col-3"><label class="form-label mb-1">Durasi</label><input type="number" id="mtDurasi" class="form-control form-control-sm" placeholder="45" title="menit"></div>
+        <div class="col-6"><label class="form-label mb-1">Petugas yang datang</label><input id="mtPetugas" class="form-control form-control-sm" value="{{ reviewer }}"></div>
+        <div class="col-6"><label class="form-label mb-1">Catatan</label><input id="mtCatatan" class="form-control form-control-sm" placeholder="nama PIC, patokan..."></div>
+      </div>
+      <div class="form-text">Vendor otomatis masuk <strong>Rencana Kunjungan</strong> tanggal itu (dibuat bila belum ada; dipisah per petugas)
+        dan status jadi <em>Meeting / Presentasi</em>. Jam ini dikunci saat rute disusun.</div>
+      <div id="mtGalat" class="text-danger small mt-1"></div>
+    </div>
+    <div class="modal-footer justify-content-between">
+      <button class="btn btn-outline-danger btn-sm d-none" id="mtBatal" onclick="Meeting.batal(this)">Batalkan meeting</button>
+      <div class="d-flex gap-2 ms-auto">
+        <button class="btn btn-outline-success" onclick="Meeting.simpan(this, true)">Simpan &amp; buka rute</button>
+        <button class="btn btn-success" onclick="Meeting.simpan(this, false)">Simpan</button>
+      </div>
+    </div>
+  </div></div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="/static/js/export-picker.js"></script>
+<script src="/static/js/email-popup.js"></script>
+<script src="/static/js/pin-lead.js"></script>
+<script>
+const FILTER_AKTIF = {{ args|tojson }};
+const KELAS_REVIEW = { 'Belum direview': 'review-belum', 'Disetujui': 'review-ok', 'Ditolak': 'review-tolak' };
+function barisDari(el) { return el.closest('tr[data-key]'); }
+async function kirim(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  return r.json();
+}
+
+// ─── Reviewer ───────────────────────────────────────────────────────────────
+const elReviewer = document.getElementById('reviewer');
+try { if (!elReviewer.value) elReviewer.value = localStorage.getItem('nexaReviewer') || ''; } catch (e) { /* abaikan */ }
+elReviewer.addEventListener('change', () => { try { localStorage.setItem('nexaReviewer', elReviewer.value.trim()); } catch (e) { /* abaikan */ } });
+
+// ─── Review ─────────────────────────────────────────────────────────────────
+function terapkanReview(tr, status) {
+  tr.dataset.review = status;
+  const b = tr.querySelector('.info-review');
+  b.className = 'review-badge info-review ' + (KELAS_REVIEW[status] || '');
+  b.textContent = status;
+  tr.classList.toggle('baris-tolak', status === 'Ditolak');
+  const ok = status === 'Disetujui';
+  tr.querySelector('.area-kontak').classList.toggle('opacity-50', !ok);
+  tr.querySelectorAll('.btn-pesan').forEach(x => x.disabled = !ok || (x.dataset.tab === 'wa' && x.dataset.butuhWa === '0'));
+  tr.querySelectorAll('.crm[data-field="status"], .crm[data-field="tanggal_follow_up"]').forEach(x => x.disabled = !ok);
+  tr.querySelectorAll('.btn-meeting').forEach(x => x.disabled = !ok);
+}
+
+const Review = {
+  async satu(tr, status) {
+    const d = await kirim('/nexaevent/review', { keys: [tr.dataset.key], status,
+      catatan: tr.querySelector('.catatan-review').value, oleh: elReviewer.value.trim() });
+    if (!d.ok) { alert(d.error); return; }
+    terapkanReview(tr, status);
+  },
+  async massal(status) {
+    const keys = kunciTerpilih();
+    if (!keys.length) return;
+    if (status === 'Disetujui' && !confirm(`Setujui ${keys.length} vendor untuk dihubungi? Pastikan bintang/ulasan/profilnya sudah dicek.`)) return;
+    const d = await kirim('/nexaevent/review', { keys, status, oleh: elReviewer.value.trim() });
+    if (!d.ok) { alert(d.error); return; }
+    keys.forEach(k => { const tr = document.querySelector(`tr[data-key="${CSS.escape(k)}"]`); if (tr) terapkanReview(tr, status); });
+  },
+};
+document.querySelectorAll('.btn-review').forEach(b => b.addEventListener('click', () => Review.satu(barisDari(b), b.dataset.status)));
+document.querySelectorAll('.catatan-review').forEach(inp => inp.addEventListener('change', async () => {
+  const tr = barisDari(inp);
+  const d = await kirim('/nexaevent/review', { keys: [tr.dataset.key], status: tr.dataset.review, catatan: inp.value,
+                                               oleh: tr.dataset.review === 'Belum direview' ? '' : elReviewer.value.trim() });
+  inp.classList.add(d.ok ? 'border-success' : 'border-danger');
+  setTimeout(() => inp.classList.remove('border-success', 'border-danger'), 1200);
+}));
+
+// ─── Kelayakan venue (manual) ───────────────────────────────────────────────
+const KELAS_LAYAK = { 'Layak': 'bg-success', 'Perlu dicek': 'bg-warning text-dark', 'Tidak layak': 'bg-secondary' };
+document.querySelectorAll('.set-layak').forEach(sel => sel.addEventListener('change', async () => {
+  const tr = barisDari(sel);
+  const d = await kirim('/nexaevent/kelayakan', { keys: [tr.dataset.key], nilai: sel.value });
+  if (!d.ok) { alert(d.error); return; }
+  const b = tr.querySelector('.info-layak');
+  b.className = 'badge info-layak ' + (KELAS_LAYAK[d.kelayakan] || 'bg-light text-dark');
+  b.textContent = '🏛 ' + d.kelayakan;
+  const a = tr.querySelector('.info-alasan-venue'); if (a) a.textContent = d.alasan || '';
+  tr.querySelector('.tier-badge').textContent = d.skor;
+  sel.classList.add('border-success'); setTimeout(() => sel.classList.remove('border-success'), 1200);
+  if (d.tersembunyi !== {{ 'true' if f.disaring else 'false' }}) tr.style.opacity = .4;  // pindah daftar
+}));
+
+// ─── CRM ────────────────────────────────────────────────────────────────────
+document.querySelectorAll('.crm').forEach(el => el.addEventListener('change', async () => {
+  const tr = barisDari(el);
+  const body = { place_key: tr.dataset.key };
+  body[el.dataset.field] = el.value;
+  const d = await kirim('/nexaevent/status', body);
+  el.classList.add(d.ok ? 'border-success' : 'border-danger');
+  if (!d.ok) alert(d.error);
+  else perbaruiBaris(tr.dataset.key, d);
+  setTimeout(() => el.classList.remove('border-success', 'border-danger'), 1200);
+  if (d.ok && el.dataset.field === 'status' && el.value === 'Meeting / Presentasi' && !Meeting.data(tr).rencana_id) Meeting.buka(tr);
+}));
+function perbaruiBaris(key, d) {
+  const tr = document.querySelector(`tr[data-key="${CSS.escape(key)}"]`);
+  if (!tr) return;
+  if (d.status) tr.querySelector('[data-field="status"]').value = d.status;
+  if (d.tanggal_follow_up !== undefined) tr.querySelector('[data-field="tanggal_follow_up"]').value = d.tanggal_follow_up || '';
+  if (d.tanggal_dihubungi) tr.querySelector('.info-kontak').textContent = 'Dihubungi ' + d.tanggal_dihubungi;
+}
+document.querySelectorAll('.btn-pesan').forEach(b => b.addEventListener('click', () =>
+  EmailPopup.buka(barisDari(b).dataset.key, perbaruiBaris,
+    { pesanUrl: '/nexaevent/pesan/', statusUrl: '/nexaevent/status', lampiran: false, tab: b.dataset.tab || null })));
+
+// ─── Pilih baris ────────────────────────────────────────────────────────────
+function kunciTerpilih() { return [...document.querySelectorAll('.pilih-baris:checked')].map(c => barisDari(c).dataset.key); }
+function hitungPilih() {
+  const n = kunciTerpilih().length;
+  document.getElementById('jmlPilih').textContent = n;
+  document.querySelectorAll('.aksi-pilih, [data-pin-massal]').forEach(b => b.disabled = !n);
+}
+document.getElementById('pilihSemua').addEventListener('change', e => {
+  document.querySelectorAll('.pilih-baris').forEach(c => c.checked = e.target.checked); hitungPilih();
+});
+document.querySelectorAll('.pilih-baris').forEach(c => c.addEventListener('change', hitungPilih));
+PinLead.pasang('/nexaevent/pin', kunciTerpilih);
+
+// ─── Export ─────────────────────────────────────────────────────────────────
+function bukaExport() {
+  const keys = kunciTerpilih();
+  ExportPicker.buka({
+    kunci: 'nexaevent', katalogUrl: '/nexaevent/export/kolom', exportUrl: '/nexaevent/export',
+    payload: () => keys.length ? { keys } : { filter: FILTER_AKTIF, urut: FILTER_AKTIF.urut || 'skor' },
+    info: () => keys.length ? `Mengekspor <strong>${keys.length}</strong> baris yang dicentang.`
+      : `Mengekspor <strong>semua {{ total }}</strong> vendor yang cocok dengan filter aktif. Bawaannya hanya vendor yang sudah disetujui (bisa diubah di bawah).`,
+  });
+}
+
+async function nilaiUlang(btn) {
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Menghitung...';
+  try {
+    const d = await kirim('/nexaevent/nilai-ulang');
+    alert(`${d.jumlah} vendor dinilai ulang.`);
+    location.reload();
+  } finally { btn.disabled = false; }
+}
+
+async function saringUlang(btn) {
+  btn.disabled = true;
+  try {
+    const d = await kirim('/nexaevent/saring');
+    alert(`${d.duplikat} vendor ditandai duplikat, ${d.email_dibuang} email mati dibuang.`);
+    location.reload();
+  } finally { btn.disabled = false; }
+}
+
+// ─── Hapus ──────────────────────────────────────────────────────────────────
+const Hapus = (() => {
+  const TOTAL = {{ total }};
+  const adaFilter = Object.keys(FILTER_AKTIF).some(k => k !== 'urut' && FILTER_AKTIF[k]);
+  if (adaFilter) document.getElementById('lblHapusSemua').textContent = `Hapus ${TOTAL} sesuai filter`;
+  let modal = null, mode = null, keys = [];
+  function buka(m, k, info) {
+    mode = m; keys = k;
+    document.getElementById('hpInfo').innerHTML = info;
+    document.getElementById('hpJangan').checked = m !== 'semua';
+    document.getElementById('hpSemua').classList.toggle('d-none', m !== 'semua');
+    document.getElementById('hpKonfirmasi').value = '';
+    document.getElementById('hpGalat').textContent = '';
+    modal = modal || new bootstrap.Modal(document.getElementById('hapusModal'));
+    modal.show();
+  }
+  document.getElementById('hpJalan').addEventListener('click', async () => {
+    const body = { jangan_ambil_lagi: document.getElementById('hpJangan').checked };
+    if (mode === 'semua') {
+      Object.assign(body, { filter: FILTER_AKTIF, konfirmasi: document.getElementById('hpKonfirmasi').value,
+                            kosongkan_lewati: document.getElementById('hpLewati').checked });
+    } else body.keys = keys;
+    const d = await kirim('/nexaevent/hapus', body);
+    if (!d.ok) { document.getElementById('hpGalat').textContent = d.error; return; }
+    location.reload();
+  });
+  document.querySelectorAll('.btn-hapus').forEach(b => b.addEventListener('click', () => {
+    const tr = barisDari(b);
+    buka('keys', [tr.dataset.key], `Hapus <strong>${escapeHtml(tr.querySelector('.nama-lead').textContent.trim())}</strong>?`);
+  }));
+  return {
+    terpilih() { const k = kunciTerpilih(); if (k.length) buka('keys', k, `Hapus <strong>${k.length}</strong> vendor yang dicentang?`); },
+    semua() { buka('semua', [], adaFilter ? `Hapus <strong>${TOTAL}</strong> vendor sesuai filter?` : `Hapus <strong>SELURUH ${TOTAL}</strong> vendor Nexa Event?`); },
+  };
+})();
+
+// ─── Pengaturan ─────────────────────────────────────────────────────────────
+const Pengaturan = (() => {
+  let modal = null;
+  return {
+    async buka() {
+      const d = await (await fetch('/nexaevent/pengaturan')).json();
+      document.querySelectorAll('#pengaturanModal .pp').forEach(el => el.value = d.pengaturan[el.dataset.k] ?? '');
+      document.getElementById('ppPlaceholder').innerHTML = '<strong>Bisa dipakai di template:</strong> ' +
+        Object.entries(d.placeholder).map(([k, v]) => `<code>{${escapeHtml(k)}}</code> ${escapeHtml(v)}`).join(' · ');
+      modal = modal || new bootstrap.Modal(document.getElementById('pengaturanModal'));
+      modal.show();
+    },
+    async simpan() {
+      const body = {};
+      document.querySelectorAll('#pengaturanModal .pp').forEach(el => body[el.dataset.k] = el.value);
+      const d = await kirim('/nexaevent/pengaturan', body);
+      if (!d.ok) { document.getElementById('atGalat').textContent = d.error; return; }
+      modal.hide();
+    },
+  };
+})();
+
+// ─── Tambah / edit ──────────────────────────────────────────────────────────
+const FormLead = (() => {
+  const isian = [...document.querySelectorAll('#leadModal [data-kolom]')];
+  let modal = null, key = null;
+  function buka(judul, data) {
+    document.getElementById('flJudul').innerHTML = judul;
+    isian.forEach(el => el.value = data[el.dataset.kolom] || '');
+    document.getElementById('flPeringatan').classList.add('d-none');
+    document.getElementById('flPaksa').classList.add('d-none');
+    document.getElementById('flGalat').textContent = '';
+    modal = modal || new bootstrap.Modal(document.getElementById('leadModal'));
+    modal.show();
+  }
+  async function simpan(paksa) {
+    const body = { paksa };
+    isian.forEach(el => body[el.dataset.kolom] = el.value);
+    if (key) body.place_key = key;
+    const d = await kirim(key ? '/nexaevent/edit' : '/nexaevent/tambah', body);
+    if (d.peringatan) {
+      const el = document.getElementById('flPeringatan');
+      el.innerHTML = d.peringatan.map(escapeHtml).join('<br>'); el.classList.remove('d-none');
+      document.getElementById('flPaksa').classList.remove('d-none'); return;
+    }
+    if (!d.ok) { document.getElementById('flGalat').textContent = d.error; return; }
+    location.reload();
+  }
+  document.getElementById('flSimpan').addEventListener('click', () => simpan(false));
+  document.getElementById('flPaksa').addEventListener('click', () => simpan(true));
+  document.querySelectorAll('.btn-edit').forEach(b => b.addEventListener('click', async () => {
+    key = barisDari(b).dataset.key;
+    const d = await (await fetch('/nexaevent/detail/' + encodeURIComponent(key))).json();
+    if (!(d.kolom_dikunci || '').split(',').includes('segmen')) d.segmen = '';
+    buka('<i class="bi bi-pencil me-2"></i>Edit vendor', d);
+  }));
+  return { tambah() { key = null; buka('<i class="bi bi-plus-lg me-2"></i>Tambah vendor manual', {}); } };
+})();
+
+// ─── Rencanakan kunjungan ───────────────────────────────────────────────────
+const Kunjungan = (() => {
+  let modal = null;
+  async function buka() {
+    const k = kunciTerpilih();
+    const blm = k.filter(x => document.querySelector(`tr[data-key="${CSS.escape(x)}"]`)?.dataset.review !== 'Disetujui').length;
+    document.getElementById('kjInfo').innerHTML = `<strong>${k.length}</strong> vendor dipilih` +
+      (blm ? ` · <span class="text-warning-emphasis">${blm} belum disetujui (akan dilewati)</span>` : '');
+    const d = await (await fetch('/nexaevent/kunjungan/daftar.json')).json();
+    const sel = document.getElementById('kjRencana');
+    sel.innerHTML = '<option value="">+ Rencana baru</option>' + (d.rencana || []).map(r =>
+      `<option value="${r.id}">${escapeHtml(r.hari + ', ' + r.tanggal_teks)} — ${escapeHtml(r.nama)} (${r.jumlah} vendor)</option>`).join('');
+    sel.onchange = () => document.getElementById('kjBaru').style.display = sel.value ? 'none' : '';
+    sel.onchange();
+    const besok = new Date(Date.now() + 864e5);
+    document.getElementById('kjTanggal').value = besok.toISOString().slice(0, 10);
+    document.getElementById('kjGalat').textContent = '';
+    modal = modal || new bootstrap.Modal(document.getElementById('kunjModal'));
+    modal.show();
+  }
+  async function simpan(btn) {
+    const keys = kunciTerpilih(), rid = document.getElementById('kjRencana').value;
+    const url = rid ? `/nexaevent/kunjungan/${rid}/tambah` : '/nexaevent/kunjungan/buat';
+    const body = rid ? { keys } : { keys, tanggal: document.getElementById('kjTanggal').value, petugas: document.getElementById('kjPetugas').value };
+    btn.disabled = true;
+    const d = await (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+    btn.disabled = false;
+    if (!d.ok) { document.getElementById('kjGalat').textContent = d.error; return; }
+    if (d.ditolak && d.ditolak.length) alert('Tidak dimasukkan:\n' + d.ditolak.join('\n'));
+    location.href = d.url || `/nexaevent/kunjungan/${rid}`;
+  }
+  return { buka, simpan };
+})();
+
+// ─── Set meeting (masuk Rencana Kunjungan) ──────────────────────────────────
+const Meeting = (() => {
+  let modal = null, tr = null;
+  const el = id => document.getElementById(id);
+  const data = t => { try { return JSON.parse(t.querySelector('.kotak-meeting').dataset.meeting || '{}'); } catch (e) { return {}; } };
+  function buka(t) {
+    tr = t; const m = data(t);
+    el('mtNama').textContent = t.dataset.nama || '';
+    const besok = new Date(Date.now() + 864e5 + 7 * 36e5).toISOString().slice(0, 10);
+    el('mtTanggal').value = m.tanggal || besok;
+    el('mtJam').value = m.jam_janji || '';
+    el('mtDurasi').value = m.durasi || '';
+    el('mtCatatan').value = m.catatan || '';
+    if (m.petugas) el('mtPetugas').value = m.petugas;
+    el('mtLama').classList.toggle('d-none', !m.rencana_id);
+    if (m.rencana_id) el('mtLama').innerHTML = `Sudah dijadwalkan <strong>${escapeHtml(m.hari + ', ' + m.tanggal_teks)}</strong>` +
+      (m.jam ? ` pukul <strong>${escapeHtml(m.jam)}</strong>` : '') + `. Ubah tanggal/jam untuk reschedule.`;
+    el('mtBatal').classList.toggle('d-none', !m.rencana_id);
+    el('mtGalat').textContent = '';
+    modal = modal || new bootstrap.Modal(el('meetModal'));
+    modal.show();
+    setTimeout(() => el('mtJam').focus(), 300);
+  }
+  function tampil(m) {
+    const k = tr.querySelector('.kotak-meeting'), a = k.querySelector('.info-meeting');
+    k.dataset.meeting = JSON.stringify(m || {});
+    a.classList.toggle('d-none', !m);
+    if (m) { a.href = `/nexaevent/kunjungan/${m.rencana_id}`; a.querySelector('span').textContent = `${m.hari.slice(0, 3)}, ${m.tanggal_teks.replace(/ \d{4}$/, '')} · ${m.jam}`; }
+    k.querySelector('.btn-meeting span').textContent = m ? 'Ubah meeting' : 'Set meeting';
+  }
+  async function simpan(btn, bukaRute) {
+    btn.disabled = true;
+    const d = await kirim('/nexaevent/kunjungan/meeting', { place_key: tr.dataset.key, tanggal: el('mtTanggal').value,
+      jam: el('mtJam').value, durasi: el('mtDurasi').value, petugas: el('mtPetugas').value, catatan: el('mtCatatan').value });
+    btn.disabled = false;
+    if (!d.ok) { el('mtGalat').textContent = d.error; return; }
+    tampil({ rencana_id: d.rid, tanggal: d.tanggal, tanggal_teks: d.tanggal_teks, hari: d.hari, jam: d.jam, jam_janji: d.jam,
+             durasi: el('mtDurasi').value, catatan: el('mtCatatan').value, petugas: d.petugas });
+    perbaruiBaris(tr.dataset.key, { status: 'Meeting / Presentasi', tanggal_follow_up: d.tanggal });
+    if (d.dipindah.length) alert('Jadwal lama (' + d.dipindah.join(', ') + ') dipindah ke ' + d.hari + ', ' + d.tanggal_teks + '.');
+    modal.hide();
+    if (bukaRute) location.href = d.url;
+  }
+  async function batal(btn) {
+    if (!confirm('Batalkan meeting vendor ini? Vendor ditandai "Batal / reschedule" di rencana kunjungan.')) return;
+    await kirim('/nexaevent/kunjungan/meeting/batal', { place_key: tr.dataset.key });
+    tampil(null); modal.hide();
+  }
+  document.querySelectorAll('.btn-meeting').forEach(b => b.addEventListener('click', () => buka(barisDari(b))));
+  return { buka, simpan, batal, data };
+})();
+</script>
+{% include "_ai_validasi.html" %}
+{% endblock %}

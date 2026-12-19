@@ -504,7 +504,8 @@ async def tokopedia_produk_toko(page, shop_id, *, maks=60, per_halaman=40,
         if pacer:
             pacer.sukses()
         if cb:
-            cb(None, f"Tokopedia: {len(rows)} produk terkumpul...", len(rows))
+            cb(None, f"Tokopedia: halaman {halaman} → {len(rows)} produk "
+                     f"terkumpul...", len(rows))
         # Halaman yang tidak menambah apa pun = sudah habis (atau server
         # mengulang halaman terakhir); berhenti supaya tidak berputar terus.
         if baru == 0 or len(items) < per_page:
@@ -721,7 +722,8 @@ async def _panen_halaman(page, platform, store, maks, cb, berhenti=None,
 
 
 async def panen_toko(store, page, *, maks=60, keyword="", sel=None,
-                     pacer=None, cb=None, berhenti=None, lex=None, run_id=None):
+                     pacer=None, cb=None, berhenti=None, lex=None, run_id=None,
+                     semua=False):
     """Panen produk satu toko dengan beberapa lapis berjenjang.
 
     Return `(rows, sumber, sebab)`. `sumber` menyebut lapis mana yang berhasil
@@ -733,6 +735,11 @@ async def panen_toko(store, page, *, maks=60, keyword="", sel=None,
     halaman depan katalog yang lalu disaring frasa persis. Cara lama itu hanya
     melihat 10-80 produk teratas toko, jadi barang yang jelas dijual sering
     dilaporkan "tidak ada" (run 3 November: 'VGA RTX' → 0 dari 10 produk).
+
+    `semua=True` = kumpulkan SEMUA produk yang cocok, lintas halaman: semua
+    istilah pencarian dijalankan (tidak berhenti saat `maks` tercapai), API
+    tidak dipotong 120, DOM sampai 40 halaman, dan etalase ikut berpindah
+    halaman. `maks` tetap berlaku sebagai jaring pengaman.
     """
     from . import mp_dom
     platform = store.get("platform")
@@ -749,6 +756,11 @@ async def panen_toko(store, page, *, maks=60, keyword="", sel=None,
     def lapor(msg):
         if cb:
             cb(None, msg, 0)
+
+    # Log per halaman API hanya untuk mode semua (bisa puluhan halaman).
+    # Angka ketiga di-nol-kan: penghitung "Ditemukan" di UI dihitung run.
+    cb_hal = (lambda pct, msg, n=0: lapor(f"  ↳ api: {msg}")) if semua else None
+    maks_hal_dom = 40 if semua else 10
 
     # Navigasi sekali ke halaman toko. Lapis API pun butuh origin yang benar.
     # Untuk keyword, langsung buka halaman pencarian toko — origin-nya sama, dan
@@ -785,8 +797,9 @@ async def panen_toko(store, page, *, maks=60, keyword="", sel=None,
             # itu tersaring. Satu halaman API = 40 produk, jadi murah.
             hasil, galat = await produk_toko(page, platform, shop_id,
                                              keyword=istilah,
-                                             maks=min(max(maks * 3, 40), 120),
-                                             pacer=pacer, cb=None,
+                                             maks=(maks if semua else
+                                                   min(max(maks * 3, 40), 120)),
+                                             pacer=pacer, cb=cb_hal,
                                              berhenti=berhenti)
             if galat and not hasil:
                 break
@@ -798,6 +811,8 @@ async def panen_toko(store, page, *, maks=60, keyword="", sel=None,
             lapor(f"  ↳ api: cari '{istilah}' → {len(hasil)} hasil, "
                   f"{len(cocok)} cocok '{keyword}' (total {len(rows)})")
             if len(rows) >= maks:
+                break
+            if pacer and pacer.harus_berhenti():
                 break
         if rows:
             galat = ""
@@ -814,7 +829,8 @@ async def panen_toko(store, page, *, maks=60, keyword="", sel=None,
             sebab.append(f"api: {galat}")
     elif shop_id:
         rows, galat = await produk_toko(page, platform, shop_id, maks=maks,
-                                        pacer=pacer, cb=cb, berhenti=berhenti)
+                                        pacer=pacer, cb=(cb_hal or cb),
+                                        berhenti=berhenti)
         if rows:
             lapor(f"  ↳ api: {len(rows)} produk")
             return rows[:maks], "api", ""
@@ -842,7 +858,8 @@ async def panen_toko(store, page, *, maks=60, keyword="", sel=None,
 
     # ── Lapis 1: panen anchor (tidak bergantung nama class) ──
     kumpul, galat_anchor = await _panen_halaman(page, platform, store, maks, cb,
-                                                berhenti=berhenti, pacer=pacer)
+                                                berhenti=berhenti, pacer=pacer,
+                                                maks_halaman=maks_hal_dom)
     if galat_anchor and not kumpul:
         sebab.append(f"anchor: {galat_anchor}")
 
@@ -865,7 +882,7 @@ async def panen_toko(store, page, *, maks=60, keyword="", sel=None,
                 break
             tambahan, _ = await _panen_halaman(page, platform, store, maks, cb,
                                                berhenti=berhenti, pacer=pacer,
-                                               maks_halaman=3)
+                                               maks_halaman=(10 if semua else 3))
             sebelum += len(tambahan)
             cocok = [r for r in saring_keyword(tambahan, keyword, lex)
                      if r["product_key"] not in terlihat]
@@ -887,7 +904,7 @@ async def panen_toko(store, page, *, maks=60, keyword="", sel=None,
             try:
                 lap = await mp_cari.cari_di_toko(page, store, keyword, lex, cb,
                                                  run_id=run_id, pacer=pacer,
-                                                 maks=maks)
+                                                 maks=maks, semua=semua)
             except Exception as e:
                 lap = {"produk": [], "galat": f"{type(e).__name__}: {e}"}
             produk = lap.get("produk") or []

@@ -94,8 +94,10 @@ _HOST_PINJAMAN = (
     "expedia.co.id", "hotels.com", "reddoorz.com", "oyorooms.com",
     "gofood.co.id", "gojek.com", "grab.com", "shopeefood.co.id",
     "business.site", "g.page", "maps.app.goo.gl",
-    # booking lapangan olahraga
-    "ayo.co.id",
+    # booking lapangan olahraga (halaman venue di platform booking, bukan
+    # website milik venue — lihat juga scrapers/nexstadia.PLATFORM_PESAING)
+    "ayo.co.id", "playtomic.io", "playtomic.com", "reclub.co", "bookandgo.app",
+    "nexstadia.com",
 )
 # Subdomain "lokasi.<jaringan>" = halaman cabang di website kantor pusat.
 _RE_LOKASI_JARINGAN = re.compile(r"^(lokasi|location|locations|store|stores|cabang|outlet)\.", re.I)
@@ -310,6 +312,27 @@ def klasifikasi_tautan(url):
     return ""
 
 
+def _host_tautan(soup, base_url, batas=300):
+    """Host unik dari a[href], iframe/script[src], dan form[action] di halaman."""
+    hosts = []
+    for tag, attr in (("a", "href"), ("iframe", "src"), ("script", "src"),
+                      ("form", "action"), ("link", "href")):
+        for el in soup.find_all(tag):
+            v = el.get(attr)
+            if not v or v.startswith(("#", "mailto:", "tel:", "javascript:")):
+                continue
+            try:
+                h = urllib.parse.urlparse(urllib.parse.urljoin(base_url, v)).netloc
+            except ValueError:
+                continue
+            h = h.lower().split(":")[0]
+            if h and h not in hosts:
+                hosts.append(h)
+            if len(hosts) >= batas:
+                return hosts
+    return hosts
+
+
 def _nomor_wa_dari_html(html):
     """Nomor WhatsApp (digit, awalan 62) dari tautan wa.me di halaman."""
     hasil = []
@@ -462,6 +485,11 @@ def periksa_website(url, timeout=TIMEOUT):
 
     teks = soup.get_text(" ", strip=True)
     hasil["web_tahun_update"] = _tahun_terakhir(teks)
+    # Bahan analisis ruang lain (mis. scrapers/nexstadia.py: widget booking yang
+    # ditanam lewat iframe, payment gateway, jumlah lapangan). Kunci berawalan
+    # "_" tidak pernah disimpan ke database maupun ditulis ke Excel.
+    hasil["_web_teks"] = teks[:40_000]
+    hasil["_web_hosts"] = _host_tautan(soup, final_url)
     hasil.update(_ambil_sosmed(soup, final_url))
     nomor_wa = _nomor_wa_dari_html(html)
 

@@ -1,0 +1,249 @@
+{
+  "_catatan": "Pustaka kata kunci Google Maps untuk prospek Nexstadia (PT Nexa Teknologi Group). k = kata kunci yang dikirim ke Google Maps, alasan = kenapa mereka butuh Nexstadia. Nama sektor sama dengan nama segmen di scrapers/nexstadia.py. Sektor venue (Padel s.d. Sport Center) = pembeli lisensi; sisanya mitra (turnamen, klub, sponsor, kontraktor). Satu pencarian Google Maps mentok di +-120 hasil, jadi variasi kata kunci & kecamatan = lebih banyak venue unik; duplikat otomatis dilewati. 'paket_sweep' = kombinasi siap pakai untuk BD di halaman Scraper Venue.",
+  "sektor": [
+    {
+      "nama": "Padel",
+      "alasan": "Cabor paling cepat tumbuh; slot per jam padat, pemain melek aplikasi, pemilik siap bayar sistem. Prioritas utama.",
+      "keywords": [
+        {"k": "Lapangan Padel", "alasan": "kata kunci utama venue padel"},
+        {"k": "Padel Court", "alasan": "nama venue padel berbahasa Inggris"},
+        {"k": "Padel Club", "alasan": "venue padel dengan member & komunitas"},
+        {"k": "Padel Arena", "alasan": "venue padel multi-court"},
+        {"k": "Padel Indoor", "alasan": "venue padel indoor, jam operasional panjang"},
+        {"k": "Sewa Lapangan Padel", "alasan": "venue yang aktif mempromosikan sewa per jam"},
+        {"k": "Padel Center", "alasan": "venue padel besar"},
+        {"k": "Padel Tennis", "alasan": "istilah lain padel yang dipakai sebagian venue"}
+      ]
+    },
+    {
+      "nama": "Mini Soccer & Sepak Bola",
+      "alasan": "Disewa per tim, DP sering manual lewat transfer; cocok untuk booking + DP online dan liga antar tim.",
+      "keywords": [
+        {"k": "Lapangan Mini Soccer", "alasan": "kata kunci utama mini soccer"},
+        {"k": "Mini Soccer", "alasan": "nama venue mini soccer"},
+        {"k": "Mini Soccer Arena", "alasan": "venue mini soccer besar"},
+        {"k": "Lapangan Mini Soccer Rumput Sintetis", "alasan": "venue rumput sintetis komersial"},
+        {"k": "Sewa Lapangan Mini Soccer", "alasan": "venue yang aktif mempromosikan sewa"},
+        {"k": "Sewa Lapangan Sepak Bola", "alasan": "lapangan bola komersial sewa per jam"},
+        {"k": "Lapangan Sepak Bola Sintetis", "alasan": "lapangan 11 lawan 11 sintetis yang disewakan"},
+        {"k": "Soccer Field", "alasan": "venue dengan nama bahasa Inggris"},
+        {"k": "Lapangan Rumput Sintetis", "alasan": "lapangan sintetis (futsal/mini soccer)"},
+        {"k": "Mini Football", "alasan": "istilah lain mini soccer"}
+      ]
+    },
+    {
+      "nama": "Futsal",
+      "alasan": "Jumlah venue terbanyak di Indonesia, mayoritas booking lewat WA; cocok untuk booking online + turnamen futsal.",
+      "keywords": [
+        {"k": "Lapangan Futsal", "alasan": "kata kunci utama futsal"},
+        {"k": "Futsal", "alasan": "nama venue futsal"},
+        {"k": "Futsal Center", "alasan": "venue futsal banyak lapangan"},
+        {"k": "Futsal Arena", "alasan": "venue futsal besar"},
+        {"k": "GOR Futsal", "alasan": "gelanggang futsal indoor"},
+        {"k": "Sewa Lapangan Futsal", "alasan": "venue yang aktif mempromosikan sewa"},
+        {"k": "Lapangan Futsal Indoor", "alasan": "venue indoor, jam main sampai malam"},
+        {"k": "Lapangan Futsal Vinyl", "alasan": "venue futsal lantai vinyl (investasi besar)"},
+        {"k": "Lapangan Futsal Rumput Sintetis", "alasan": "venue futsal rumput sintetis"},
+        {"k": "Futsal Park", "alasan": "venue futsal komplek"}
+      ]
+    },
+    {
+      "nama": "Badminton",
+      "alasan": "GOR banyak lapangan dengan pelanggan rutin mingguan; butuh jadwal multi-lapangan & member.",
+      "keywords": [
+        {"k": "Lapangan Badminton", "alasan": "kata kunci utama badminton"},
+        {"k": "GOR Badminton", "alasan": "GOR dengan banyak lapangan"},
+        {"k": "GOR Bulutangkis", "alasan": "istilah lokal GOR bulu tangkis"},
+        {"k": "Lapangan Bulu Tangkis", "alasan": "kategori Google Maps untuk badminton"},
+        {"k": "Gedung Bulutangkis", "alasan": "istilah lain GOR bulu tangkis"},
+        {"k": "Badminton Hall", "alasan": "venue badminton modern"},
+        {"k": "Badminton Court", "alasan": "venue badminton berbahasa Inggris"},
+        {"k": "Sewa Lapangan Badminton", "alasan": "venue yang aktif mempromosikan sewa"},
+        {"k": "Lapangan Badminton Indoor", "alasan": "venue indoor, sering penuh jam malam"}
+      ]
+    },
+    {
+      "nama": "Biliar",
+      "alasan": "Butuh POS kasir per meja + F&B dalam satu layar; tambah jam lewat QR.",
+      "keywords": [
+        {"k": "Billiard", "alasan": "kata kunci utama biliar"},
+        {"k": "Biliar", "alasan": "istilah lokal tempat biliar"},
+        {"k": "Ruang Biliar", "alasan": "kategori Google Maps untuk tempat biliar"},
+        {"k": "Billiard Cafe", "alasan": "biliar + F&B: paling pas untuk POS terpadu"},
+        {"k": "Billiard Lounge", "alasan": "biliar premium dengan F&B"},
+        {"k": "Pool and Billiard", "alasan": "tempat biliar besar, banyak meja"},
+        {"k": "Pool Billiard", "alasan": "variasi nama tempat biliar"},
+        {"k": "Snooker", "alasan": "tempat snooker / biliar meja besar"},
+        {"k": "Billiard Center", "alasan": "tempat biliar banyak meja"}
+      ]
+    },
+    {
+      "nama": "Tenis & Pickleball",
+      "alasan": "Sewa lapangan per jam + kelas/coaching; pickleball sedang tumbuh cepat.",
+      "keywords": [
+        {"k": "Lapangan Tenis", "alasan": "kata kunci utama tenis"},
+        {"k": "Tennis Court", "alasan": "venue tenis berbahasa Inggris"},
+        {"k": "Tennis Club", "alasan": "venue tenis dengan member"},
+        {"k": "Lapangan Tenis Indoor", "alasan": "venue tenis indoor"},
+        {"k": "Sewa Lapangan Tenis", "alasan": "venue yang aktif mempromosikan sewa"},
+        {"k": "Lapangan Pickleball", "alasan": "venue pickleball baru"},
+        {"k": "Pickleball Court", "alasan": "venue pickleball berbahasa Inggris"},
+        {"k": "Pickleball", "alasan": "komunitas & venue pickleball"},
+        {"k": "Lapangan Squash", "alasan": "venue squash sewa per jam"},
+        {"k": "Squash Court", "alasan": "venue squash berbahasa Inggris"}
+      ]
+    },
+    {
+      "nama": "Basket & Voli",
+      "alasan": "Lapangan indoor sewa per jam untuk tim & komunitas.",
+      "keywords": [
+        {"k": "Lapangan Basket", "alasan": "kata kunci utama basket"},
+        {"k": "Lapangan Basket Indoor", "alasan": "venue basket indoor komersial"},
+        {"k": "GOR Basket", "alasan": "gelanggang basket"},
+        {"k": "Basketball Court", "alasan": "venue basket berbahasa Inggris"},
+        {"k": "Sewa Lapangan Basket", "alasan": "venue yang aktif mempromosikan sewa"},
+        {"k": "Lapangan Voli Indoor", "alasan": "venue voli indoor"},
+        {"k": "Sewa Lapangan Voli", "alasan": "venue voli komersial"}
+      ]
+    },
+    {
+      "nama": "Sport Center Multi-Cabor",
+      "alasan": "Banyak cabor & lapangan dalam satu lokasi: nilai kontrak terbesar (Brand Mandiri / Custom).",
+      "keywords": [
+        {"k": "Sport Center", "alasan": "pusat olahraga multi-cabor"},
+        {"k": "Sports Center", "alasan": "variasi ejaan sport center"},
+        {"k": "Pusat Olahraga", "alasan": "kategori Google Maps untuk sport center"},
+        {"k": "Gelanggang Olahraga", "alasan": "GOR serbaguna"},
+        {"k": "GOR Serbaguna", "alasan": "GOR multi-cabor yang disewakan"},
+        {"k": "Sports Hall", "alasan": "hall olahraga indoor"},
+        {"k": "Arena Olahraga", "alasan": "arena multi-cabor"},
+        {"k": "Sport Club", "alasan": "klub olahraga dengan fasilitas sendiri"},
+        {"k": "Sports Complex", "alasan": "kompleks olahraga besar"},
+        {"k": "Sport Hub", "alasan": "venue multi-cabor modern"}
+      ]
+    },
+    {
+      "nama": "Cabor Lain",
+      "alasan": "Fasilitas sewa per jam di luar cabor inti; panel venue tetap relevan.",
+      "keywords": [
+        {"k": "Driving Range", "alasan": "sewa bay & bola per jam"},
+        {"k": "Mini Golf", "alasan": "fasilitas sewa per sesi"},
+        {"k": "Tenis Meja", "alasan": "tempat tenis meja / ping pong sewa per jam"}
+      ]
+    },
+    {
+      "nama": "Penyelenggara Turnamen",
+      "alasan": "Pengguna modul turnamen (pendaftaran, bracket, live score) dan pembawa trafik ke venue rekanan.",
+      "keywords": [
+        {"k": "Event Organizer Olahraga", "alasan": "EO turnamen & fun match"},
+        {"k": "Sport Event Organizer", "alasan": "EO olahraga berbahasa Inggris"},
+        {"k": "Liga Futsal", "alasan": "penyelenggara liga futsal rutin"},
+        {"k": "Turnamen Futsal", "alasan": "penyelenggara turnamen futsal"},
+        {"k": "Turnamen Badminton", "alasan": "penyelenggara turnamen badminton"},
+        {"k": "Turnamen Padel", "alasan": "penyelenggara turnamen padel"}
+      ]
+    },
+    {
+      "nama": "Komunitas & Klub",
+      "alasan": "Pengguna fitur Klub & Join Mabar; booking rutin mingguan di venue rekanan.",
+      "keywords": [
+        {"k": "Klub Futsal", "alasan": "tim/klub dengan jadwal sewa rutin"},
+        {"k": "Klub Badminton", "alasan": "PB/klub dengan sewa lapangan mingguan"},
+        {"k": "Komunitas Padel", "alasan": "komunitas padel & open play"},
+        {"k": "Sekolah Sepak Bola", "alasan": "SSB dengan jadwal latihan tetap"},
+        {"k": "Akademi Sepak Bola", "alasan": "akademi dengan sewa lapangan rutin"},
+        {"k": "Akademi Futsal", "alasan": "akademi futsal dengan jadwal tetap"},
+        {"k": "Pelatih Tenis", "alasan": "coach tenis yang menyewa lapangan rutin"},
+        {"k": "Pelatih Padel", "alasan": "coach padel yang menyewa court rutin"}
+      ]
+    },
+    {
+      "nama": "Calon Sponsor",
+      "alasan": "Brand & toko olahraga untuk paket sponsorship turnamen dan komunitas Nexstadia.",
+      "keywords": [
+        {"k": "Toko Olahraga", "alasan": "toko perlengkapan olahraga lokal"},
+        {"k": "Toko Perlengkapan Olahraga", "alasan": "toko alat olahraga"},
+        {"k": "Toko Raket", "alasan": "toko raket padel/badminton/tenis"},
+        {"k": "Toko Jersey", "alasan": "produsen/toko jersey tim"},
+        {"k": "Konveksi Jersey", "alasan": "produsen jersey untuk tim & turnamen"},
+        {"k": "Toko Sepatu Futsal", "alasan": "toko sepatu olahraga"}
+      ]
+    },
+    {
+      "nama": "Mitra Kanal (Kontraktor Lapangan)",
+      "alasan": "Kontraktor membangun venue baru: sumber rujukan pemilik venue sebelum venue buka.",
+      "keywords": [
+        {"k": "Kontraktor Lapangan Futsal", "alasan": "membangun venue futsal baru"},
+        {"k": "Kontraktor Lapangan Padel", "alasan": "membangun venue padel baru"},
+        {"k": "Kontraktor Lapangan Mini Soccer", "alasan": "membangun venue mini soccer baru"},
+        {"k": "Kontraktor Lapangan Tenis", "alasan": "membangun lapangan tenis/pickleball"},
+        {"k": "Kontraktor Lapangan Badminton", "alasan": "membangun GOR badminton"},
+        {"k": "Rumput Sintetis", "alasan": "supplier & pemasang rumput sintetis lapangan"},
+        {"k": "Lantai Vinyl Lapangan", "alasan": "supplier lantai vinyl futsal/badminton"},
+        {"k": "Jasa Pembuatan Lapangan", "alasan": "jasa bangun lapangan olahraga"}
+      ]
+    }
+  ],
+  "paket_sweep": [
+    {
+      "nama": "Padel — Jabodetabek",
+      "ket": "Target utama: venue padel ramai di Jabodetabek.",
+      "keywords": ["Lapangan Padel", "Padel Court", "Padel Club", "Padel Arena", "Padel Indoor"],
+      "wilayah_pintasan": "Jabodetabek"
+    },
+    {
+      "nama": "Padel — semua kecamatan Jakarta",
+      "ket": "Lebih banyak venue unik: dipecah per kecamatan (GMaps mentok ±120 hasil per pencarian).",
+      "keywords": ["Lapangan Padel", "Padel Court"],
+      "wilayah_pintasan": "Semua kec. Jakarta"
+    },
+    {
+      "nama": "Futsal & Mini Soccer — Jabodetabek",
+      "ket": "Volume terbesar; mayoritas masih booking via WA.",
+      "keywords": ["Lapangan Futsal", "Futsal Center", "GOR Futsal", "Lapangan Mini Soccer", "Mini Soccer", "Sewa Lapangan Sepak Bola"],
+      "wilayah_pintasan": "Jabodetabek"
+    },
+    {
+      "nama": "Badminton — Jabodetabek",
+      "ket": "GOR banyak lapangan dengan pelanggan rutin.",
+      "keywords": ["GOR Badminton", "GOR Bulutangkis", "Lapangan Badminton", "Badminton Hall"],
+      "wilayah_pintasan": "Jabodetabek"
+    },
+    {
+      "nama": "Sport Center — kota besar",
+      "ket": "Nilai kontrak terbesar (multi-cabor, multi-lapangan).",
+      "keywords": ["Sport Center", "Sports Center", "Pusat Olahraga", "Gelanggang Olahraga", "Sports Hall", "Arena Olahraga"],
+      "wilayah_pintasan": "Kota besar"
+    },
+    {
+      "nama": "Biliar — kota besar",
+      "ket": "Pitch POS kasir + F&B.",
+      "keywords": ["Billiard", "Biliar", "Billiard Cafe", "Billiard Lounge", "Pool and Billiard"],
+      "wilayah_pintasan": "Kota besar"
+    },
+    {
+      "nama": "Semua venue inti — Bandung Raya",
+      "ket": "Padel, futsal, mini soccer, badminton, biliar, sport center.",
+      "keywords": ["Lapangan Padel", "Lapangan Futsal", "Lapangan Mini Soccer", "GOR Badminton", "Billiard", "Sport Center"],
+      "wilayah_pintasan": "Bandung Raya"
+    },
+    {
+      "nama": "Semua venue inti — Surabaya Raya",
+      "ket": "Gerbangkertosusila.",
+      "keywords": ["Lapangan Padel", "Lapangan Futsal", "Lapangan Mini Soccer", "GOR Badminton", "Billiard", "Sport Center"],
+      "wilayah_pintasan": "Gerbangkertosusila"
+    },
+    {
+      "nama": "Padel & Tenis — Bali",
+      "ket": "Pasar padel & tenis premium (Sarbagita).",
+      "keywords": ["Lapangan Padel", "Padel Club", "Tennis Court", "Lapangan Pickleball"],
+      "wilayah_pintasan": "Sarbagita (Bali)"
+    },
+    {
+      "nama": "Mitra kanal — kontraktor (Pulau Jawa)",
+      "ket": "Rujukan venue baru sebelum buka.",
+      "keywords": ["Kontraktor Lapangan Futsal", "Kontraktor Lapangan Padel", "Kontraktor Lapangan Mini Soccer", "Rumput Sintetis"],
+      "wilayah_pintasan": "Kota besar"
+    }
+  ]
+}

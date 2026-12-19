@@ -48,6 +48,44 @@
     <a href="/pricing/hasil" class="nav-item {% if request.path == '/pricing/hasil' %}active{% endif %}">
       <i class="bi bi-clipboard-data"></i> Hasil Price Comparison
     </a>
+    <a href="/mapping" class="nav-item {% if request.path.startswith('/mapping') %}active{% endif %}">
+      <i class="bi bi-diagram-3-fill"></i> Mapping Harga
+    </a>
+    <div class="nav-section">NEXSTADIA <span class="text-success">· venue olahraga</span></div>
+    <a href="/nexstadia" class="nav-item {% if request.path == '/nexstadia' %}active{% endif %}">
+      <i class="bi bi-trophy-fill"></i> Scraper Venue
+    </a>
+    <a href="/nexstadia/leads?tab=siap" class="nav-item {% if request.path == '/nexstadia/leads' and request.args.get('tab') == 'siap' %}active{% endif %}">
+      <i class="bi bi-rocket-takeoff-fill"></i> Antrean Siap BD
+    </a>
+    <a href="/nexstadia/leads" class="nav-item {% if request.path == '/nexstadia/leads' and request.args.get('tab') != 'siap' %}active{% endif %}">
+      <i class="bi bi-person-badge"></i> Semua Leads Venue
+    </a>
+    <a href="/nexstadia/analitik" class="nav-item {% if request.path == '/nexstadia/analitik' %}active{% endif %}">
+      <i class="bi bi-graph-up-arrow"></i> Analitik &amp; Kinerja BD
+    </a>
+    <a href="/nexstadia/panduan" class="nav-item {% if request.path == '/nexstadia/panduan' %}active{% endif %}">
+      <i class="bi bi-journal-check"></i> Panduan BD
+    </a>
+    <div class="nav-section">NEXA EVENT <span style="color:#e64980">· vendor acara</span></div>
+    <a href="/nexaevent" class="nav-item {% if request.path == '/nexaevent' %}active{% endif %}">
+      <i class="bi bi-stars"></i> Scraper Vendor (Maps &amp; Threads)
+    </a>
+    <a href="/nexaevent/leads?tab=review" class="nav-item {% if request.path == '/nexaevent/leads' and request.args.get('tab') == 'review' %}active{% endif %}">
+      <i class="bi bi-clipboard-check"></i> Review Vendor
+    </a>
+    <a href="/nexaevent/leads?tab=disetujui" class="nav-item {% if request.path == '/nexaevent/leads' and request.args.get('tab') == 'disetujui' %}active{% endif %}">
+      <i class="bi bi-send-check"></i> Siap Dihubungi
+    </a>
+    <a href="/nexaevent/leads?tab=dihubungi" class="nav-item {% if request.path == '/nexaevent/leads' and request.args.get('tab') in ('dihubungi', 'meeting') %}active{% endif %}">
+      <i class="bi bi-calendar-plus"></i> Sudah Dihubungi → Meeting
+    </a>
+    <a href="/nexaevent/kunjungan" class="nav-item {% if request.path.startswith('/nexaevent/kunjungan') %}active{% endif %}">
+      <i class="bi bi-signpost-split"></i> Rencana Kunjungan
+    </a>
+    <a href="/nexaevent/leads" class="nav-item {% if request.path == '/nexaevent/leads' and request.args.get('tab') not in ('review', 'disetujui', 'dihubungi', 'meeting') %}active{% endif %}">
+      <i class="bi bi-person-hearts"></i> Semua Vendor
+    </a>
     <div class="nav-section">DOKUMEN &amp; SURAT</div>
     <a href="/dokumen/baru" class="nav-item {% if request.path == '/dokumen/baru' %}active{% endif %}">
       <i class="bi bi-file-earmark-plus-fill"></i> Buat Dokumen
@@ -160,7 +198,13 @@
   // menunjukkan job yang masih jalan di semua halaman, dan memberi notifikasi
   // saat selesai — walau user sedang membuka menu lain.
   (() => {
-    const HALAMAN = { komponen: '/komponen', gmaps: '/gmaps', saring: '/leads', pricing: '/pricing/hasil' };
+    const HALAMAN = { komponen: '/komponen', gmaps: '/gmaps', saring: '/leads', pricing: '/pricing/hasil',
+                      nexstadia: '/nexstadia', nexaevent: '/nexaevent', nexaevent_threads: '/nexaevent',
+                      mapping: '/mapping?tab=jalankan' };
+    // Tautan "Lihat" di notifikasi selesai: langsung ke daftar lead menu itu.
+    const HASIL = { komponen: '/komponen/leads', nexstadia: '/nexstadia/leads',
+                    nexaevent: '/nexaevent/leads?tab=review', nexaevent_threads: '/nexaevent/leads?tab=review',
+                    mapping: '/mapping?tab=hasil' };
     const KUNCI = 'jobDipantau';
     const baca = () => { try { return JSON.parse(sessionStorage.getItem(KUNCI) || '{}'); } catch (e) { return {}; } };
     const tulis = v => { try { sessionStorage.setItem(KUNCI, JSON.stringify(v)); } catch (e) { /* abaikan */ } };
@@ -185,16 +229,16 @@
         el.innerHTML = jalan.map(j => `
           <a href="${HALAMAN[j.jenis] || '#'}" class="d-block text-decoration-none small text-warning mb-1">
             <span class="spinner-border spinner-border-sm me-1" style="width:.7rem;height:.7rem"></span>
-            ${escapeHtml(j.label || j.jenis)} ${j.progress}% · ${j.found} lead</a>`).join('');
+            ${escapeHtml(j.label || j.jenis)} ${j.progress}%${j.jenis === 'mapping' ? '' : ` · ${j.found} lead`}</a>`).join('');
         el.classList.toggle('d-none', !jalan.length);
         d.jobs.forEach(j => {
           if (j.status === 'running') dipantau[j.job_id] = true;
           else if (dipantau[j.job_id]) {
             delete dipantau[j.job_id];
-            const hasil = j.status === 'done' ? `selesai — ${j.found} lead`
+            const hasil = j.status === 'done' ? (j.jenis === 'mapping' ? 'selesai' : `selesai — ${j.found} lead`)
                         : j.status === 'dibatalkan' ? 'dihentikan' : 'berhenti karena error';
             toast(`${escapeHtml(j.label || j.jenis)} ${hasil}.`,
-                  j.jenis === 'komponen' ? '/komponen/leads' : HALAMAN[j.jenis]);
+                  HASIL[j.jenis] || HALAMAN[j.jenis]);
           }
         });
         tulis(dipantau);

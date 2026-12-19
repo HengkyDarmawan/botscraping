@@ -1,0 +1,932 @@
+{% extends "base.html" %}
+{% block title %}Leads Venue — Nexstadia{% endblock %}
+{% block page_title %}<i class="bi bi-person-badge text-success me-2"></i>Leads Venue — Nexstadia{% endblock %}
+
+{% import "_ai_macro.html" as aim with context %}
+{% macro qs(hal) -%}
+?{{ dict(args, hal=hal)|urlencode }}
+{%- endmacro %}
+
+{% set kelas_booking = {
+    'Manual (WA/telepon)': 'booking-manual', 'Link-in-bio / Form': 'booking-seadanya',
+    'Pakai platform pesaing': 'booking-pesaing', 'Website tanpa booking': 'booking-webtanpa',
+    'Website + booking sendiri': 'booking-websendiri', 'Sudah di Nexstadia': 'booking-nexstadia',
+    'Belum diketahui': 'booking-belum'} %}
+
+{% block content %}
+
+<div class="row g-3 mb-3">
+  {% for label, nilai, warna, link in [
+      ('Lead Aktif', stats.total, '#2b8a3e', '/nexstadia/leads'),
+      ('Siap BD, belum dihubungi', stats.siap, '#1971c2', '/nexstadia/leads?tab=siap'),
+      ('Siap BD, belum dibagi', stats.siap_tanpa_bd, '#e03131', '/nexstadia/leads?tab=siap&bd=' ~ bd_kosong),
+      ('Follow-up Hari Ini', stats.follow_up_hari_ini, '#fd7e14', '/nexstadia/leads?tab=fu&urut=follow_up')] %}
+  <div class="col-6 col-lg-3">
+    <a href="{{ link }}" class="text-decoration-none text-reset">
+      <div class="stat-card" style="border-left-color: {{ warna }}">
+        <div class="stat-num">{{ nilai }}</div>
+        <div class="stat-label">{{ label }}</div>
+      </div>
+    </a>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="card mb-3 border-success">
+  <div class="card-body py-2 d-flex flex-wrap align-items-center gap-2">
+    <span class="fw-semibold"><i class="bi bi-person-workspace text-success me-1"></i>Saya BD:</span>
+    <input id="saya" class="form-control form-control-sm" style="width:190px" list="daftarBd"
+           placeholder="Ketik / pilih nama Anda" autocomplete="off"
+           title="Ketik nama Anda lalu Enter. Nama baru otomatis masuk daftar tim BD.">
+    <datalist id="daftarBd">
+      {% for b in opsi_bd %}<option value="{{ b }}">{% endfor %}
+    </datalist>
+    <a id="lnkSaya" class="btn btn-outline-success btn-sm" href="#"><i class="bi bi-inbox me-1"></i>Lead saya</a>
+    <a id="lnkFuSaya" class="btn btn-outline-warning btn-sm" href="#"><i class="bi bi-alarm me-1"></i>Follow-up saya hari ini</a>
+    <span class="vr mx-1"></span>
+    <button class="btn btn-success btn-sm" id="btnKlaim" disabled onclick="BD.klaim()"><i class="bi bi-hand-index me-1"></i>Klaim terpilih</button>
+    <button class="btn btn-outline-primary btn-sm" onclick="BD.bagi()" title="Bagi lead Siap BD yang belum punya BD (sesuai filter aktif) ke seluruh tim, bergiliran per kota">
+      <i class="bi bi-people me-1"></i>Bagi rata ke tim</button>
+    <button class="btn btn-outline-secondary btn-sm" id="btnLepas" disabled onclick="BD.lepas()"><i class="bi bi-x-circle me-1"></i>Lepas BD</button>
+    <small id="infoSaya" class="text-muted ms-auto" style="font-size:.72rem">
+      {% if not tim_bd %}Belum ada tim BD — cukup ketik nama Anda di kolom kiri.{% endif %}</small>
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-body py-3">
+    <form method="get" class="row g-2 align-items-end" id="formFilter">
+      <div class="col-6 col-md-3">
+        <label class="form-label mb-1">Cari nama / alamat / kontak</label>
+        <input type="text" name="q" class="form-control form-control-sm" value="{{ f.q or '' }}"
+               placeholder="mis. padel">
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Segmen</label>
+        <select name="segmen" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          {% for s in opsi_segmen %}<option value="{{ s }}" {% if f.segmen == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Cabor</label>
+        <select name="cabor" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          {% for k, l in opsi_cabor %}<option value="{{ k }}" {% if f.cabor == k %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-3">
+        <label class="form-label mb-1">Cara booking sekarang</label>
+        <select name="booking" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          {% for s in opsi_booking %}<option value="{{ s }}" {% if f.status_booking == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Platform pesaing</label>
+        <select name="pesaing" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          {% for p in opsi_pesaing %}<option value="{{ p }}" {% if f.pesaing == p %}selected{% endif %}>{{ p }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Paket disarankan</label>
+        <select name="paket" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          {% for p in opsi_paket %}<option value="{{ p }}" {% if f.paket_rekomendasi == p %}selected{% endif %}>{{ p }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Prioritas</label>
+        <select name="tier" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          {% for t in opsi_tier %}<option value="{{ t }}" {% if f.tier == t %}selected{% endif %}>{{ t }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Kota</label>
+        <select name="kota" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          {% for k in opsi_kota %}<option value="{{ k }}" {% if f.kota == k %}selected{% endif %}>{{ k }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Status CRM</label>
+        <select name="status" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          {% for s in opsi_status %}<option value="{{ s }}" {% if f.status == s %}selected{% endif %}>{{ s }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Kontak</label>
+        <select name="kontak" class="form-select form-select-sm">
+          {% for v, l in [('', 'Semua'), ('wa', 'Punya WhatsApp'), ('email', 'Punya email'),
+                          ('wa_dan_email', 'WA dan email'), ('wa_atau_email', 'WA atau email'),
+                          ('tanpa', 'Tanpa WA & email')] %}
+          <option value="{{ v }}" {% if (f.kontak or '') == v %}selected{% endif %}>{{ l }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Area pencarian</label>
+        <select name="area" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          {% for a in opsi_area %}<option value="{{ a }}" {% if f.area_pencarian == a %}selected{% endif %}>{{ a }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">BD pemilik</label>
+        <select name="bd" class="form-select form-select-sm">
+          <option value="">Semua</option>
+          <option value="{{ bd_kosong }}" {% if f.bd == bd_kosong %}selected{% endif %}>Belum dibagi</option>
+          {% for b in opsi_bd %}<option value="{{ b }}" {% if f.bd == b %}selected{% endif %}>{{ b }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-1">
+        <label class="form-label mb-1">Skor min</label>
+        <input type="number" name="skor_min" class="form-control form-control-sm" min="0" max="100"
+               value="{{ f.skor_min if f.skor_min is not none else '' }}" placeholder="0">
+      </div>
+      <div class="col-6 col-md-2">
+        {{ aim.filter_ai(f.ai) }}
+      </div>
+      <div class="col-6 col-md-2">
+        <label class="form-label mb-1">Urutkan</label>
+        <select name="urut" class="form-select form-select-sm">
+          {% for v, l in [('skor','Skor prioritas'),('ulasan','Jumlah ulasan'),('lapangan','Jumlah lapangan'),
+                          ('dihubungi','Terakhir dihubungi'),('follow_up','Jadwal follow-up'),('terbaru','Terbaru'),('nama','Nama A-Z')] %}
+          <option value="{{ v }}" {% if urut == v %}selected{% endif %}>{{ l }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-6 col-md-2 d-flex align-items-end">
+        <div class="form-check mb-1" title="Sembunyikan klub, EO, sponsor, dan kontraktor">
+          <input class="form-check-input" type="checkbox" name="venue" value="1" id="fVenue" {% if f.hanya_venue %}checked{% endif %}>
+          <label class="form-check-label small" for="fVenue">Hanya pemilik venue</label>
+        </div>
+        <div class="form-check mb-1 ms-2" title="Lolos saringan kualitas: aman & layak dihubungi">
+          <input class="form-check-input" type="checkbox" name="siap" value="1" id="fSiap" {% if f.siap %}checked{% endif %}>
+          <label class="form-check-label small" for="fSiap">Hanya Siap BD</label>
+        </div>
+      </div>
+      {% if f.run %}<input type="hidden" name="run" value="{{ f.run }}">{% endif %}
+      {% if f.tab %}<input type="hidden" name="tab" value="{{ f.tab }}">{% endif %}
+      <div class="col-12 col-md-3 d-flex gap-2 justify-content-md-end ms-auto">
+        <button type="submit" class="btn btn-success btn-sm"><i class="bi bi-funnel me-1"></i>Terapkan</button>
+        <a href="/nexstadia/leads" class="btn btn-outline-secondary btn-sm">Reset</a>
+      </div>
+    </form>
+  </div>
+</div>
+
+{{ aim.progres() }}
+
+{% include "_tab_leads.html" %}
+<div class="card">
+  <div class="card-header bg-white d-flex flex-wrap gap-2 justify-content-between align-items-center">
+    <span><strong>{{ total }}</strong> lead aktif cocok{% if f.run %} (dari satu run){% endif %}
+      · <span id="jmlPilih">0</span> dipilih</span>
+    <div class="d-flex flex-wrap gap-2">
+      <button class="btn btn-success btn-sm" onclick="FormLead.tambah()">
+        <i class="bi bi-plus-lg me-1"></i>Tambah lead manual
+      </button>
+      <button class="btn btn-outline-success btn-sm" onclick="bukaExport()">
+        <i class="bi bi-file-earmark-excel me-1"></i>Export (pilih kolom)
+      </button>
+      <button class="btn btn-outline-warning btn-sm" data-pin-massal="1" disabled title="PIN baris yang dicentang sebagai lead berpotensi">
+        <i class="bi bi-star-fill me-1"></i>Pin terpilih
+      </button>
+      <button class="btn btn-outline-secondary btn-sm" data-pin-massal="0" disabled>
+        <i class="bi bi-star me-1"></i>Lepas pin
+      </button>
+      {{ aim.toolbar(tab_aktif) }}
+      <button class="btn btn-outline-secondary btn-sm" onclick="Pengaturan.buka()">
+        <i class="bi bi-gear me-1"></i>Pengaturan pesan &amp; scraping
+      </button>
+      <button class="btn btn-outline-secondary btn-sm" onclick="saringUlang(this)" title="Jalankan ulang saringan Siap BD, termasuk cek email (MX)">
+        <i class="bi bi-shield-check me-1"></i>Cek kualitas
+      </button>
+      <button class="btn btn-outline-secondary btn-sm" onclick="nilaiUlang(this)" title="Hitung ulang skor, segmen, dan paket semua lead dengan aturan terbaru">
+        <i class="bi bi-arrow-repeat me-1"></i>Hitung ulang skor
+      </button>
+      <button class="btn btn-outline-danger btn-sm" id="btnHapusPilih" onclick="Hapus.terpilih()" disabled>
+        <i class="bi bi-trash me-1"></i>Hapus terpilih
+      </button>
+      <button class="btn btn-outline-danger btn-sm" onclick="Hapus.semua()" {% if not total %}disabled{% endif %}>
+        <i class="bi bi-trash3 me-1"></i><span id="lblHapusSemua">Hapus semua</span>
+      </button>
+    </div>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0 table-results">
+      <thead>
+        <tr>
+          <th style="width:28px"><input type="checkbox" class="form-check-input" id="pilihSemua"></th>
+          <th>Skor</th>
+          <th>Venue / Bisnis</th>
+          <th style="min-width:200px">Peluang</th>
+          <th>Kontak</th>
+          <th>Online</th>
+          <th style="min-width:180px">Status</th>
+          <th>Aksi</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for l in leads %}
+        <tr data-key="{{ l.place_key }}" data-dipin="{{ 1 if l.dipin else 0 }}" data-bd="{{ l.bd or '' }}">
+          <td><input type="checkbox" class="form-check-input pilih-baris"></td>
+          <td class="text-center">
+            <div class="tier-badge tier-{{ l.tier or 'Rendah' }}">{{ l.skor_pembeli or 0 }}</div>
+            <small class="text-muted d-block" style="font-size:.65rem">{{ l.tier or '-' }}</small>
+            <button type="button" class="btn btn-link btn-sm p-0 btn-pin"></button>
+            {% if l.siap_bd %}<span class="badge bg-success d-block mt-1" style="font-size:.6rem" title="Lolos saringan kualitas">Siap BD</span>{% endif %}
+          </td>
+          <td style="max-width:300px">
+            <div class="fw-semibold nama-lead">{{ l.nama_bisnis or '-' }}</div>
+            {% if l.place_key.startswith('manual:') %}<span class="badge bg-secondary-subtle text-secondary-emphasis" style="font-size:.62rem">Manual</span>{% endif %}
+            {{ aim.badge(l) }}
+            {% if l.verifikasi == 'disaring' %}
+            <div class="small text-danger" style="font-size:.7rem"><i class="bi bi-funnel"></i> {{ l.alasan_saring or 'Disaring' }}
+              <a href="#" class="ms-1 ai-kembalikan">Kembalikan</a></div>
+            {% endif %}
+            {% if l.nama_gmaps and l.nama_gmaps != l.nama_bisnis %}
+            <small class="text-muted d-block text-truncate" style="max-width:300px;font-size:.68rem" title="{{ l.nama_gmaps }}">Nama di GMaps: {{ l.nama_gmaps }}</small>
+            {% endif %}
+            <small class="text-muted d-block">
+              <span class="badge bg-success-subtle text-success-emphasis">{{ l.segmen or 'Lainnya' }}</span>
+              {{ l.kategori or '' }}{% if l.rating %} · ⭐{{ l.rating }}{% if l.jumlah_ulasan is not none %} ({{ l.jumlah_ulasan }}){% endif %}{% endif %}
+            </small>
+            {% if l.cabor_label %}<div class="mt-1">{% for c in l.cabor_label %}<span class="cabor-chip">{{ c }}</span>{% endfor %}</div>{% endif %}
+            <small class="text-muted d-block text-truncate" style="max-width:300px" title="{{ l.alamat or '' }}">
+              <i class="bi bi-geo-alt"></i> {{ l.kota or l.area_pencarian or '-' }}
+            </small>
+          </td>
+          <td style="font-size:.78rem;max-width:280px">
+            {% if l.status_booking %}
+            <span class="booking-badge {{ kelas_booking.get(l.status_booking, 'booking-belum') }}">{{ l.status_booking }}</span>
+            {% endif %}
+            {% if l.platform_booking %}<small class="d-block text-muted"><i class="bi bi-diagram-3"></i> {{ l.platform_booking }}</small>{% endif %}
+            {% if l.paket_rekomendasi and l.paket_rekomendasi != '-' %}
+            <small class="d-block"><i class="bi bi-box-seam text-success"></i> {{ l.paket_rekomendasi }}</small>
+            {% endif %}
+            <small class="d-block text-muted">
+              {% if l.jumlah_lapangan %}±{{ l.jumlah_lapangan }} lapangan/meja{% endif %}
+              {% if l.sinyal_venue %}{% if l.jumlah_lapangan %} · {% endif %}{{ l.sinyal_venue }}{% endif %}
+            </small>
+            {% if l.alasan_pitch %}
+            <small class="text-muted d-block text-truncate" style="max-width:280px;font-size:.68rem" title="{{ l.alasan_pitch }}">{{ l.alasan_pitch }}</small>
+            {% endif %}
+            {% if not l.siap_bd and l.alasan_belum_siap %}
+            <small class="d-block text-danger text-truncate" style="max-width:280px;font-size:.66rem" title="{{ l.alasan_belum_siap }}">
+              <i class="bi bi-shield-exclamation"></i> Ditahan: {{ l.alasan_belum_siap }}</small>
+            {% endif %}
+          </td>
+          <td style="font-size:.8rem">
+            {% if l.nomor_wa %}
+            <div class="text-nowrap"><a href="{{ l.whatsapp_link }}" target="_blank" class="text-success text-decoration-none">
+              <i class="bi bi-whatsapp"></i> {{ l.nomor_wa }}</a>
+              <i class="bi bi-clipboard text-muted salin" role="button" data-teks="{{ l.nomor_wa }}" title="Salin"></i></div>
+            {% endif %}
+            {% if l.telepon and (not l.nomor_wa or l.telepon[-6:] != l.nomor_wa[-6:]) %}
+            <div class="text-nowrap text-muted"><i class="bi bi-telephone"></i> {{ l.telepon }}</div>
+            {% endif %}
+            {% for e in l.email_semua[:2] %}
+            <div class="text-nowrap"><i class="bi bi-envelope"></i> {{ e }}
+              <i class="bi bi-clipboard text-muted salin" role="button" data-teks="{{ e }}" title="Salin"></i></div>
+            {% endfor %}
+            {% if l.email_semua|length > 2 %}<small class="text-muted" title="{{ l.email_semua[2:]|join(', ') }}">+{{ l.email_semua|length - 2 }} email lain</small>{% endif %}
+            {% if l.whatsapp_lain %}<small class="text-muted d-block" title="Nomor WA lain dari website">WA lain: {{ l.whatsapp_lain }}</small>{% endif %}
+            {% if l.nama_pic %}<small class="d-block"><i class="bi bi-person"></i> {{ l.nama_pic }}</small>{% endif %}
+          </td>
+          <td class="text-nowrap fs-6">
+            {% for kol, ikon, judul in [('website_utama','bi-globe','Website'),('instagram','bi-instagram','Instagram'),
+                                        ('facebook','bi-facebook','Facebook'),('tiktok','bi-tiktok','TikTok'),
+                                        ('youtube','bi-youtube','YouTube')] %}
+              {% if l[kol] %}<a href="{{ l[kol] }}" target="_blank" rel="noopener" title="{{ judul }}: {{ l[kol] }}" class="me-1"><i class="bi {{ ikon }}"></i></a>{% endif %}
+            {% endfor %}
+            {% if l.website and l.website != l.website_utama and l.website.startswith('http') %}
+              <a href="{{ l.website }}" target="_blank" rel="noopener" title="Tautan di Google Maps: {{ l.website }}" class="me-1"><i class="bi bi-link-45deg"></i></a>
+            {% endif %}
+          </td>
+          <td>
+            <div class="input-group input-group-sm mb-1 info-bd" title="BD pemilik lead — ketik atau pilih nama, kosongkan untuk melepas">
+              <span class="input-group-text py-0 px-1"><i class="bi bi-person-check"></i></span>
+              <input class="form-control form-control-sm bd-baris {% if l.bd %}fw-semibold text-primary{% endif %}" list="daftarBd"
+                     value="{{ l.bd or '' }}" placeholder="Belum ada BD" autocomplete="off" style="font-size:.75rem">
+            </div>
+            <select class="form-select form-select-sm mb-1 crm" data-field="status">
+              {% for s in opsi_status %}
+              <option value="{{ s }}" {% if (l.status_leads or 'Belum Dihubungi') == s %}selected{% endif %}>{{ s }}</option>
+              {% endfor %}
+            </select>
+            <input type="date" class="form-control form-control-sm mb-1 crm" data-field="tanggal_follow_up"
+                   value="{{ l.tanggal_follow_up or '' }}" title="Jadwal follow-up">
+            <input type="text" class="form-control form-control-sm crm" data-field="catatan"
+                   placeholder="Catatan (mis. jumlah lapangan, nama owner)..." value="{{ l.catatan or '' }}">
+            <small class="text-muted info-kontak" style="font-size:.68rem">
+              {% if l.tanggal_dihubungi %}Dihubungi {{ l.tanggal_dihubungi }}{% if l.kanal_kontak %} ({{ l.kanal_kontak }}){% endif %}{% endif %}
+            </small>
+            {{ aim.hasil_kontak(l) }}
+          </td>
+          <td class="text-nowrap">
+            <button class="btn btn-outline-success btn-sm mb-1 btn-pesan" data-tab="wa" title="Pesan WhatsApp siap kirim">
+              <i class="bi bi-whatsapp"></i> WA</button>
+            <button class="btn btn-outline-primary btn-sm mb-1 btn-pesan" data-tab="pembuka" title="Template email & follow-up">
+              <i class="bi bi-envelope-paper"></i></button>
+            {% if l.source_url and l.source_url.startswith('http') %}
+            <a href="{{ l.source_url }}" target="_blank" rel="noopener" class="btn btn-outline-secondary btn-sm mb-1" title="Buka di Google Maps">
+              <i class="bi bi-geo-alt"></i></a>
+            {% endif %}
+            <button class="btn btn-outline-primary btn-sm mb-1 btn-ai" title="Hasil & bukti validasi AI">
+              <i class="bi bi-robot"></i></button>
+            <button class="btn btn-outline-secondary btn-sm mb-1 btn-edit" title="Edit nama & kontak">
+              <i class="bi bi-pencil"></i></button>
+            <button class="btn btn-outline-danger btn-sm mb-1 btn-hapus" title="Hapus lead ini">
+              <i class="bi bi-trash"></i></button>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" class="text-center text-muted py-5">
+          Belum ada lead venue yang cocok. Jalankan <a href="/nexstadia">Scraper Venue</a> dulu,
+          atau longgarkan filternya.
+        </td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if total_halaman > 1 %}
+  <div class="card-footer bg-white d-flex justify-content-between align-items-center">
+    <a href="{{ qs(halaman - 1) }}" class="btn btn-outline-secondary btn-sm {% if halaman <= 1 %}disabled{% endif %}">
+      <i class="bi bi-chevron-left"></i> Sebelumnya</a>
+    <small class="text-muted">Halaman {{ halaman }} / {{ total_halaman }}</small>
+    <a href="{{ qs(halaman + 1) }}" class="btn btn-outline-secondary btn-sm {% if halaman >= total_halaman %}disabled{% endif %}">
+      Berikutnya <i class="bi bi-chevron-right"></i></a>
+  </div>
+  {% endif %}
+</div>
+
+<!-- Konfirmasi hapus -->
+<div class="modal fade" id="hapusModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header bg-danger text-white">
+        <h5 class="modal-title"><i class="bi bi-trash me-2"></i>Hapus lead</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <p id="hpInfo" class="mb-3"></p>
+        <div class="form-check mb-2">
+          <input class="form-check-input" type="checkbox" id="hpJangan">
+          <label class="form-check-label" for="hpJangan">
+            <strong>Jangan ambil lagi</strong> saat scraping berikutnya
+            <div class="form-text" style="font-size:.75rem">Cocok untuk hasil yang salah (mis. lapangan milik
+              sekolah, bukan venue sewa). Tanpa centang ini, bisnisnya boleh muncul lagi kalau di-scrape ulang.</div>
+          </label>
+        </div>
+        <div id="hpSemua" class="d-none">
+          <div class="form-check mb-3">
+            <input class="form-check-input" type="checkbox" id="hpLewati">
+            <label class="form-check-label" for="hpLewati">
+              Kosongkan juga daftar bisnis yang dilewati
+              <div class="form-text" style="font-size:.75rem">Bisnis tutup / tanpa kontak yang dulu disaring
+                akan dicek ulang di scraping berikutnya (reset total).</div>
+            </label>
+          </div>
+          <label class="form-label mb-1" for="hpKonfirmasi">Ketik <code>HAPUS</code> untuk konfirmasi</label>
+          <input class="form-control" id="hpKonfirmasi" autocomplete="off">
+        </div>
+        <div id="hpGalat" class="text-danger small mt-2"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline-secondary" data-bs-dismiss="modal">Batal</button>
+        <button class="btn btn-danger" id="hpJalan"><i class="bi bi-trash me-1"></i>Hapus</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Pengaturan pesan & scraping -->
+<div class="modal fade" id="pengaturanModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-gear me-2"></i>Pengaturan Pesan, Follow-up &amp; Scraping</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="row g-2 mb-2">
+          <div class="col-md-3"><label class="form-label mb-1">Nama pengirim</label>
+            <input class="form-control form-control-sm pp" data-k="pengirim" placeholder="mis. Rizky"></div>
+          <div class="col-md-3"><label class="form-label mb-1">Jabatan</label>
+            <input class="form-control form-control-sm pp" data-k="jabatan"></div>
+          <div class="col-md-3"><label class="form-label mb-1">WA pengirim</label>
+            <input class="form-control form-control-sm pp" data-k="wa_pengirim" placeholder="08xx"></div>
+          <div class="col-md-3"><label class="form-label mb-1">Email pengirim</label>
+            <input class="form-control form-control-sm pp" data-k="email_pengirim"></div>
+          <div class="col-md-6"><label class="form-label mb-1">Link demo / paket</label>
+            <input class="form-control form-control-sm pp" data-k="link_demo"></div>
+          <div class="col-md-3"><label class="form-label mb-1">Kode voucher subsidi (opsional)</label>
+            <input class="form-control form-control-sm pp" data-k="voucher"></div>
+          <div class="col-md-3 d-flex gap-2">
+            <div><label class="form-label mb-1">FU 1 (hari)</label>
+              <input type="number" min="1" class="form-control form-control-sm pp" data-k="fu1_hari"></div>
+            <div><label class="form-label mb-1">FU 2 (hari)</label>
+              <input type="number" min="1" class="form-control form-control-sm pp" data-k="fu2_hari"></div>
+          </div>
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-md-6">
+            <label class="form-label mb-1 fw-semibold">Tim BD <small class="text-muted fw-normal">(satu per baris: Nama | 08xx | email)</small></label>
+            <textarea class="form-control form-control-sm font-monospace pp" data-k="daftar_bd" rows="4"
+                      placeholder="Rizky | 081234567890 | rizky@nexateknologigroup.com&#10;Dewi | 081298765432"></textarea>
+            <div class="form-text" style="font-size:.72rem">Pesan untuk lead milik seorang BD otomatis ditandatangani nama, WA, dan email BD itu.</div>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label mb-1 fw-semibold">Skor minimal Siap BD</label>
+            <input type="number" min="0" max="100" class="form-control form-control-sm pp" data-k="skor_min_siap">
+            <div class="form-text" style="font-size:.72rem">Lead di bawah skor ini tidak masuk antrean BD.</div>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label mb-1 fw-semibold">Cek email (MX) setelah run</label>
+            <select class="form-select form-select-sm pp" data-k="cek_email">
+              <option value="1">Ya (disarankan)</option><option value="0">Tidak</option>
+            </select>
+            <div class="form-text" style="font-size:.72rem">Email ke domain mati dibuang supaya tidak bounce.</div>
+          </div>
+        </div>
+        <div class="small text-muted mb-2" id="ppPlaceholder"></div>
+        <div class="row g-2">
+          <div class="col-md-6"><label class="form-label mb-1">WhatsApp pertama (venue)</label>
+            <textarea class="form-control form-control-sm font-monospace pp" data-k="tpl_wa" rows="8"></textarea></div>
+          <div class="col-md-6"><label class="form-label mb-1">WhatsApp pertama (klub, EO, sponsor, kontraktor)</label>
+            <textarea class="form-control form-control-sm font-monospace pp" data-k="tpl_wa_nonvenue" rows="8"></textarea></div>
+          <div class="col-12"><label class="form-label mb-1">Subject email</label>
+            <input class="form-control form-control-sm font-monospace pp" data-k="tpl_email_subject"></div>
+          <div class="col-12"><label class="form-label mb-1">Email pembuka</label>
+            <textarea class="form-control form-control-sm font-monospace pp" data-k="tpl_email" rows="10"></textarea></div>
+          <div class="col-md-6"><label class="form-label mb-1">Follow-up 1</label>
+            <textarea class="form-control form-control-sm font-monospace pp" data-k="tpl_fu1" rows="6"></textarea></div>
+          <div class="col-md-6"><label class="form-label mb-1">Follow-up 2 (terakhir)</label>
+            <textarea class="form-control form-control-sm font-monospace pp" data-k="tpl_fu2" rows="6"></textarea></div>
+          <div class="col-12">
+            <label class="form-label mb-1">Kategori Google Maps yang dilewati saat scraping</label>
+            <textarea class="form-control form-control-sm pp" data-k="kategori_dikecualikan" rows="2"></textarea>
+            <div class="form-text" style="font-size:.72rem">Pisahkan dengan koma. Bisnis yang namanya jelas venue
+              (mis. "Hotel X Padel Court", "Resto &amp; Billiard") tetap diambil walau kategorinya cocok.</div>
+          </div>
+        </div>
+        <div id="atGalat" class="text-danger small mt-2"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-success" onclick="Pengaturan.simpan()">Simpan</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Tambah / edit lead -->
+<div class="modal fade" id="leadModal" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="flJudul"></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="row g-2">
+          <div class="col-md-8">
+            <label class="form-label mb-1" for="fl_nama_bisnis">Nama venue / bisnis <span class="text-danger">*</span></label>
+            <input class="form-control form-control-sm" id="fl_nama_bisnis" data-kolom="nama_bisnis"
+                   placeholder="mis. Arena Padel Kemang">
+            <div class="form-text" style="font-size:.72rem" id="flNamaGmaps"></div>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label mb-1" for="fl_segmen">Segmen</label>
+            <select class="form-select form-select-sm" id="fl_segmen" data-kolom="segmen">
+              <option value="">Otomatis (dari kategori/nama)</option>
+              {% for s in opsi_segmen_edit %}<option value="{{ s }}">{{ s }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="col-md-6">
+            <label class="form-label mb-1" for="fl_kategori">Kategori / jenis venue</label>
+            <input class="form-control form-control-sm" id="fl_kategori" data-kolom="kategori" placeholder="mis. Lapangan padel">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label mb-1" for="fl_kota">Kota</label>
+            <input class="form-control form-control-sm" id="fl_kota" data-kolom="kota">
+          </div>
+          <div class="col-12">
+            <label class="form-label mb-1" for="fl_alamat">Alamat</label>
+            <input class="form-control form-control-sm" id="fl_alamat" data-kolom="alamat">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label mb-1" for="fl_telepon">Telepon / WhatsApp</label>
+            <input class="form-control form-control-sm" id="fl_telepon" data-kolom="telepon" placeholder="08xx">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label mb-1" for="fl_nama_pic">Nama PIC / owner</label>
+            <input class="form-control form-control-sm" id="fl_nama_pic" data-kolom="nama_pic">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label mb-1" for="fl_email">Email</label>
+            <input type="email" class="form-control form-control-sm" id="fl_email" data-kolom="email">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label mb-1" for="fl_email_lain">Email lain</label>
+            <input class="form-control form-control-sm" id="fl_email_lain" data-kolom="email_lain"
+                   placeholder="pisahkan dengan koma">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label mb-1" for="fl_website">Website / link booking</label>
+            <input class="form-control form-control-sm" id="fl_website" data-kolom="website" placeholder="https://...">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label mb-1" for="fl_instagram">Instagram</label>
+            <input class="form-control form-control-sm" id="fl_instagram" data-kolom="instagram" placeholder="@akun atau URL">
+          </div>
+        </div>
+        <div class="form-text mt-2" style="font-size:.72rem" id="flInfoKunci"></div>
+        <div id="flPeringatan" class="alert alert-warning py-2 small mt-2 d-none"></div>
+        <div id="flGalat" class="text-danger small mt-2"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-outline-secondary" data-bs-dismiss="modal">Batal</button>
+        <button class="btn btn-warning d-none" id="flPaksa"><i class="bi bi-exclamation-triangle me-1"></i>Simpan tetap</button>
+        <button class="btn btn-success" id="flSimpan"><i class="bi bi-check-lg me-1"></i>Simpan</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="/static/js/export-picker.js"></script>
+<script src="/static/js/email-popup.js"></script>
+<script src="/static/js/pin-lead.js"></script>
+<script>
+const FILTER_AKTIF = {{ args|tojson }};
+const BD_KOSONG = {{ bd_kosong|tojson }};
+
+// ─── BD yang sedang memakai halaman ini (disimpan di browser) ──────────────
+const Saya = (() => {
+  const el = document.getElementById('saya');
+  let nama = '';
+  try { nama = localStorage.getItem('nexstadiaBD') || ''; } catch (e) { /* abaikan */ }
+  el.value = nama;
+  function link() {
+    const q = encodeURIComponent(nama);
+    document.getElementById('lnkSaya').href = nama ? `/nexstadia/leads?bd=${q}&tab=belum` : '#';
+    document.getElementById('lnkFuSaya').href = nama ? `/nexstadia/leads?bd=${q}&tab=fu&urut=follow_up` : '#';
+  }
+  el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } });
+  el.addEventListener('change', async () => {
+    nama = el.value.replace(/[|]/g, ' ').trim();
+    el.value = nama;
+    try { localStorage.setItem('nexstadiaBD', nama); } catch (e) { /* abaikan */ }
+    link();
+    if (!nama) return;
+    // Nama baru → daftarkan ke tim BD supaya muncul di pilihan semua orang.
+    const kenal = [...document.querySelectorAll('#daftarBd option')].some(o => o.value.toLowerCase() === nama.toLowerCase());
+    if (kenal) return;
+    try {
+      const d = await (await fetch('/nexstadia/bd/tambah', { method: 'POST',
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nama }) })).json();
+      if (d.ok) {
+        tambahPilihanBd(nama);
+        document.getElementById('infoSaya').innerHTML = `<i class="bi bi-check-circle text-success"></i> ${escapeHtml(nama)} ditambahkan ke tim BD. WA &amp; email bisa dilengkapi di Pengaturan.`;
+      }
+    } catch (e) { /* tetap tersimpan di browser */ }
+  });
+  link();
+  return { get: () => nama };
+})();
+
+function barisDari(el) { return el.closest('tr[data-key]'); }
+
+// ─── CRM inline ─────────────────────────────────────────────────────────────
+document.querySelectorAll('.crm').forEach(el => el.addEventListener('change', async () => {
+  const tr = barisDari(el);
+  const body = { place_key: tr.dataset.key, saya: Saya.get() };
+  body[el.dataset.field] = el.value;
+  el.classList.add('border-warning');
+  try {
+    let d = await (await fetch('/nexstadia/status', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    })).json();
+    if (d.bentrok && confirm(d.error + '\n\nTetap ubah?')) {
+      body.paksa = true;
+      d = await (await fetch('/nexstadia/status', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      })).json();
+    } else if (d.bentrok) { window.location.reload(); return; }
+    el.classList.remove('border-warning');
+    el.classList.add(d.ok ? 'border-success' : 'border-danger');
+    if (d.ok) perbaruiBaris(tr.dataset.key, d);
+    setTimeout(() => el.classList.remove('border-success', 'border-danger'), 1200);
+  } catch (e) {
+    el.classList.remove('border-warning'); el.classList.add('border-danger');
+  }
+}));
+
+function perbaruiBaris(key, d) {
+  const tr = document.querySelector(`tr[data-key="${CSS.escape(key)}"]`);
+  if (!tr) return;
+  if (d.status) tr.querySelector('[data-field="status"]').value = d.status;
+  if (d.tanggal_follow_up !== undefined) tr.querySelector('[data-field="tanggal_follow_up"]').value = d.tanggal_follow_up || '';
+  if (d.tanggal_dihubungi) tr.querySelector('.info-kontak').textContent = 'Dihubungi ' + d.tanggal_dihubungi;
+  if (d.bd) {
+    tr.dataset.bd = d.bd;
+    const inp = tr.querySelector('.bd-baris');
+    inp.value = d.bd; inp.classList.add('fw-semibold', 'text-primary');
+  }
+}
+
+document.querySelectorAll('.salin').forEach(el => el.addEventListener('click', () => EmailPopup.salin(el.dataset.teks, null)
+  .then(() => { el.classList.replace('bi-clipboard', 'bi-check2'); setTimeout(() => el.classList.replace('bi-check2', 'bi-clipboard'), 1200); })));
+
+document.querySelectorAll('.btn-pesan').forEach(b => b.addEventListener('click', () => {
+  const tr = barisDari(b);
+  if (tr.dataset.bd && Saya.get() && tr.dataset.bd !== Saya.get()
+      && !confirm(`Lead ini dipegang ${tr.dataset.bd}. Tetap buka pesan?`)) return;
+  EmailPopup.buka(tr.dataset.key, perbaruiBaris,
+                  { pesanUrl: '/nexstadia/pesan/', lampiran: false, tab: b.dataset.tab || null,
+                    // paksa=1: popup dibuka setelah konfirmasi di atas.
+                    statusUrl: '/nexstadia/status?paksa=1&saya=' + encodeURIComponent(Saya.get()) });
+}));
+
+function tambahPilihanBd(nama) {
+  const dl = document.getElementById('daftarBd');
+  if (![...dl.options].some(o => o.value.toLowerCase() === nama.toLowerCase())) {
+    const o = document.createElement('option'); o.value = nama; dl.appendChild(o);
+  }
+}
+
+// ─── BD per baris: ketik/pilih nama, kosongkan = lepas ─────────────────────
+document.querySelectorAll('.bd-baris').forEach(inp => {
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+  inp.addEventListener('change', async () => {
+    const tr = barisDari(inp);
+    const lama = tr.dataset.bd || '';
+    const baru = inp.value.replace(/[|]/g, ' ').trim();
+    inp.value = baru;
+    if (baru === lama) return;
+    if (lama && baru && !confirm(`Pindahkan lead ini dari ${lama} ke ${baru}?`)) { inp.value = lama; return; }
+    const d = await (await fetch('/nexstadia/bd', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ keys: [tr.dataset.key], bd: baru, paksa: true }) })).json();
+    if (!d.ok) { alert(d.error); inp.value = lama; return; }
+    tr.dataset.bd = baru;
+    if (baru) tambahPilihanBd(baru);
+    inp.classList.toggle('fw-semibold', !!baru); inp.classList.toggle('text-primary', !!baru);
+    inp.classList.add('border-success'); setTimeout(() => inp.classList.remove('border-success'), 1200);
+  });
+});
+
+// ─── Pembagian lead ke BD ───────────────────────────────────────────────────
+const BD = (() => {
+  async function kirim(url, body) {
+    return (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                               body: JSON.stringify(body) })).json();
+  }
+  async function klaim() {
+    if (!Saya.get()) { alert('Ketik nama Anda di kolom "Saya BD" dulu.'); document.getElementById('saya').focus(); return; }
+    const d = await kirim('/nexstadia/bd', { keys: kunciTerpilih(), bd: Saya.get() });
+    if (!d.ok) { alert(d.error); return; }
+    if (d.bentrok.length) alert(`${d.jumlah} lead diklaim. Tidak dipindah karena sudah dipegang BD lain:\n` + d.bentrok.join('\n'));
+    window.location.reload();
+  }
+  async function lepas() {
+    if (!confirm('Lepaskan BD dari lead terpilih?')) return;
+    await kirim('/nexstadia/bd', { keys: kunciTerpilih(), bd: '' });
+    window.location.reload();
+  }
+  async function bagi() {
+    if (!document.querySelectorAll('#daftarBd option').length) {
+      alert('Belum ada nama BD. Ketik nama di kolom "Saya BD" atau isi Tim BD di Pengaturan dulu.'); return;
+    }
+    const n = prompt('Bagi berapa lead Siap BD yang belum punya BD (sesuai filter aktif)? 0 = semua', '0');
+    if (n === null) return;
+    const d = await kirim('/nexstadia/bd/bagi', { filter: FILTER_AKTIF, batas: parseInt(n) || 0 });
+    if (!d.ok) { alert(d.error); return; }
+    alert(`${d.total} lead dibagi:\n` + Object.entries(d.pembagian).map(([b, j]) => `${b}: ${j}`).join('\n'));
+    window.location.reload();
+  }
+  return { klaim, lepas, bagi };
+})();
+
+async function saringUlang(btn) {
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Memeriksa...';
+  try {
+    const d = await (await fetch('/nexstadia/saring', { method: 'POST' })).json();
+    if (!d.ok) { alert(d.error); return; }
+    alert(`${d.siap} lead siap, ${d.belum} ditahan (${d.wa_ganda} nomor WA ganda, ${d.email_dibuang} email mati dibuang).`);
+    window.location.reload();
+  } finally { btn.disabled = false; btn.innerHTML = '<i class="bi bi-shield-check me-1"></i>Cek kualitas'; }
+}
+
+// ─── Pilih baris ────────────────────────────────────────────────────────────
+function kunciTerpilih() {
+  return [...document.querySelectorAll('.pilih-baris:checked')].map(c => barisDari(c).dataset.key);
+}
+function hitungPilih() {
+  const n = kunciTerpilih().length;
+  document.getElementById('jmlPilih').textContent = n;
+  document.querySelectorAll('[data-pin-massal]').forEach(b => b.disabled = !n);
+  document.getElementById('btnKlaim').disabled = !n;
+  document.getElementById('btnLepas').disabled = !n;
+  const bh = document.getElementById('btnHapusPilih');
+  bh.disabled = !n;
+  bh.innerHTML = `<i class="bi bi-trash me-1"></i>Hapus terpilih${n ? ' (' + n + ')' : ''}`;
+}
+document.getElementById('pilihSemua').addEventListener('change', e => {
+  document.querySelectorAll('.pilih-baris').forEach(c => c.checked = e.target.checked);
+  hitungPilih();
+});
+document.querySelectorAll('.pilih-baris').forEach(c => c.addEventListener('change', hitungPilih));
+PinLead.pasang('/nexstadia/pin', kunciTerpilih);
+
+// ─── Export ─────────────────────────────────────────────────────────────────
+function bukaExport() {
+  const keys = kunciTerpilih();
+  ExportPicker.buka({
+    kunci: 'nexstadia',
+    katalogUrl: '/nexstadia/export/kolom',
+    exportUrl: '/nexstadia/export',
+    payload: () => keys.length ? { keys } : { filter: FILTER_AKTIF, urut: FILTER_AKTIF.urut || 'skor' },
+    info: () => keys.length
+      ? `<i class="bi bi-check2-square me-1"></i>Mengekspor <strong>${keys.length}</strong> baris yang dicentang.`
+      : `<i class="bi bi-funnel me-1"></i>Mengekspor <strong>semua {{ total }}</strong> lead yang cocok dengan filter aktif (bukan hanya halaman ini). Lead berstatus "Jangan Hubungi" tidak ikut.`,
+  });
+}
+
+// ─── Hitung ulang skor ──────────────────────────────────────────────────────
+async function nilaiUlang(btn) {
+  if (!confirm('Hitung ulang skor, segmen, cabor, dan paket semua lead dengan aturan terbaru? Status CRM & catatan tidak berubah.')) return;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Menghitung...';
+  try {
+    const d = await (await fetch('/nexstadia/nilai-ulang', { method: 'POST' })).json();
+    if (!d.ok) { alert(d.error); return; }
+    window.location.reload();
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="bi bi-arrow-repeat me-1"></i>Hitung ulang skor';
+  }
+}
+
+// ─── Hapus ──────────────────────────────────────────────────────────────────
+const Hapus = (() => {
+  const TOTAL = {{ total }};
+  const adaFilter = Object.keys(FILTER_AKTIF).some(k => k !== 'urut' && FILTER_AKTIF[k]);
+  if (adaFilter) document.getElementById('lblHapusSemua').textContent = `Hapus ${TOTAL} lead sesuai filter`;
+  let modal = null, mode = null, keys = [];
+
+  function buka(m, k, info) {
+    mode = m; keys = k;
+    document.getElementById('hpInfo').innerHTML = info;
+    document.getElementById('hpJangan').checked = m !== 'semua';
+    document.getElementById('hpSemua').classList.toggle('d-none', m !== 'semua');
+    document.getElementById('hpLewati').checked = false;
+    document.getElementById('hpKonfirmasi').value = '';
+    document.getElementById('hpGalat').textContent = '';
+    modal = modal || new bootstrap.Modal(document.getElementById('hapusModal'));
+    modal.show();
+  }
+  function satu(key) {
+    const nama = document.querySelector(`tr[data-key="${CSS.escape(key)}"] .nama-lead`).textContent.trim();
+    buka('keys', [key], `Hapus <strong>${escapeHtml(nama)}</strong> dari Leads Venue?`);
+  }
+  function terpilih() {
+    const k = kunciTerpilih();
+    if (k.length) buka('keys', k, `Hapus <strong>${k.length}</strong> lead yang dicentang?`);
+  }
+  function semua() {
+    buka('semua', [], adaFilter
+      ? `Hapus <strong>semua ${TOTAL} lead</strong> yang cocok dengan filter aktif (bukan hanya halaman ini)?`
+      : `Hapus <strong>SELURUH ${TOTAL} lead Nexstadia</strong>? Database Nexstadia akan kosong.`);
+  }
+  async function jalankan() {
+    const btn = document.getElementById('hpJalan');
+    const galat = document.getElementById('hpGalat');
+    const body = { jangan_ambil_lagi: document.getElementById('hpJangan').checked };
+    if (mode === 'semua') {
+      body.filter = FILTER_AKTIF;
+      body.konfirmasi = document.getElementById('hpKonfirmasi').value;
+      body.kosongkan_lewati = document.getElementById('hpLewati').checked;
+      if (body.konfirmasi.trim().toUpperCase() !== 'HAPUS') { galat.textContent = 'Ketik HAPUS untuk konfirmasi.'; return; }
+    } else {
+      body.keys = keys;
+    }
+    btn.disabled = true;
+    try {
+      const d = await (await fetch('/nexstadia/hapus', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      })).json();
+      if (!d.ok) { galat.textContent = d.error || 'Gagal menghapus.'; return; }
+      if (mode === 'semua') { window.location = '/nexstadia/leads'; return; }
+      keys.forEach(k => document.querySelector(`tr[data-key="${CSS.escape(k)}"]`)?.remove());
+      document.getElementById('pilihSemua').checked = false;
+      hitungPilih();
+      modal.hide();
+      if (!document.querySelector('tr[data-key]')) window.location.reload();
+    } catch (e) {
+      galat.textContent = 'Tidak bisa menghubungi server.';
+    } finally {
+      btn.disabled = false;
+    }
+  }
+  document.getElementById('hpJalan').addEventListener('click', jalankan);
+  document.querySelectorAll('.btn-hapus').forEach(b => b.addEventListener('click', () => satu(barisDari(b).dataset.key)));
+  return { terpilih, semua };
+})();
+
+// ─── Pengaturan ─────────────────────────────────────────────────────────────
+const Pengaturan = (() => {
+  let modal = null;
+  async function buka() {
+    const d = await (await fetch('/nexstadia/pengaturan')).json();
+    document.querySelectorAll('#pengaturanModal .pp').forEach(el => el.value = d.pengaturan[el.dataset.k] ?? '');
+    document.getElementById('ppPlaceholder').innerHTML = '<strong>Bisa dipakai di template:</strong> ' +
+      Object.entries(d.placeholder).map(([k, v]) => `<code>{${escapeHtml(k)}}</code> ${escapeHtml(v)}`).join(' · ');
+    document.getElementById('atGalat').textContent = '';
+    modal = modal || new bootstrap.Modal(document.getElementById('pengaturanModal'));
+    modal.show();
+  }
+  async function simpan() {
+    const body = {};
+    document.querySelectorAll('#pengaturanModal .pp').forEach(el => body[el.dataset.k] = el.value);
+    const d = await (await fetch('/nexstadia/pengaturan', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    })).json();
+    if (!d.ok) { document.getElementById('atGalat').textContent = d.error; return; }
+    modal.hide();
+  }
+  return { buka, simpan };
+})();
+
+// ─── Tambah / edit lead ─────────────────────────────────────────────────────
+const FormLead = (() => {
+  const isian = [...document.querySelectorAll('#leadModal [data-kolom]')];
+  let modal = null, key = null;
+
+  function buka(judul, data) {
+    document.getElementById('flJudul').innerHTML = judul;
+    isian.forEach(el => el.value = data[el.dataset.kolom] || '');
+    const asli = data.nama_gmaps && data.nama_gmaps !== data.nama_bisnis ? data.nama_gmaps : '';
+    document.getElementById('flNamaGmaps').textContent = asli ? 'Nama di Google Maps: ' + asli : '';
+    const kunci = (data.kolom_dikunci || '').split(',').filter(Boolean);
+    document.getElementById('flInfoKunci').innerHTML = key
+      ? '<i class="bi bi-lock me-1"></i>Kolom yang Anda ubah tidak akan ditimpa saat bisnis ini di-scrape ulang.'
+        + (kunci.length ? ' Sudah dikunci: ' + kunci.map(escapeHtml).join(', ') + '.' : '')
+      : 'Lead manual tidak terhubung ke Google Maps. Skor, cabor, dan cara booking dihitung otomatis dari nama, kategori, dan website.';
+    tampilPeringatan([]);
+    document.getElementById('flGalat').textContent = '';
+    modal = modal || new bootstrap.Modal(document.getElementById('leadModal'));
+    modal.show();
+    setTimeout(() => document.getElementById('fl_nama_bisnis').focus(), 300);
+  }
+  function tambah() { key = null; buka('<i class="bi bi-plus-lg me-2"></i>Tambah lead manual', {}); }
+  async function edit(k) {
+    const d = await (await fetch('/nexstadia/detail/' + encodeURIComponent(k))).json();
+    if (d.error) { alert(d.error); return; }
+    key = k;
+    if (!(d.kolom_dikunci || '').split(',').includes('segmen')) d.segmen = '';
+    buka('<i class="bi bi-pencil me-2"></i>Edit lead', d);
+  }
+  function tampilPeringatan(daftar) {
+    const el = document.getElementById('flPeringatan');
+    el.classList.toggle('d-none', !daftar.length);
+    el.innerHTML = daftar.length
+      ? '<strong>Periksa dulu:</strong><br>' + daftar.map(escapeHtml).join('<br>')
+        + '<br><span class="text-muted">Tekan "Simpan tetap" bila memang lead berbeda.</span>' : '';
+    document.getElementById('flPaksa').classList.toggle('d-none', !daftar.length);
+  }
+  async function simpan(paksa) {
+    const body = { paksa };
+    isian.forEach(el => body[el.dataset.kolom] = el.value);
+    if (key) body.place_key = key;
+    const galat = document.getElementById('flGalat');
+    galat.textContent = '';
+    const tombol = [document.getElementById('flSimpan'), document.getElementById('flPaksa')];
+    tombol.forEach(b => b.disabled = true);
+    try {
+      const d = await (await fetch(key ? '/nexstadia/edit' : '/nexstadia/tambah', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+      })).json();
+      if (d.peringatan) { tampilPeringatan(d.peringatan); return; }
+      if (!d.ok) { galat.textContent = d.error || 'Gagal menyimpan.'; return; }
+      window.location.reload();
+    } catch (e) {
+      galat.textContent = 'Tidak bisa menghubungi server.';
+    } finally {
+      tombol.forEach(b => b.disabled = false);
+    }
+  }
+  document.getElementById('flSimpan').addEventListener('click', () => simpan(false));
+  document.getElementById('flPaksa').addEventListener('click', () => simpan(true));
+  document.querySelectorAll('.btn-edit').forEach(b => b.addEventListener('click', () => edit(barisDari(b).dataset.key)));
+  return { tambah, edit };
+})();
+</script>
+{% include "_ai_validasi.html" %}
+{% endblock %}

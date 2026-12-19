@@ -33,7 +33,23 @@ PENGATURAN_BAWAAN = {
     "fu2_hari": "7",   # follow-up terakhir, dihitung dari tanggal kirim
     # Kategori Google Maps yang dilewati saat scraping (dipisah koma).
     "kategori_dikecualikan": KATEGORI_DIKECUALIKAN,
+    # Validasi AI lewat Helipod (scrapers/validasi_ai.py). Kunci API hanya
+    # disimpan di DB lokal — GET /komponen/pengaturan menyamarkannya.
+    "ai_aktif": "1",
+    "ai_otomatis": "1",       # validasi otomatis lead baru setelah scraping
+    "ai_cek_sosmed": "1",     # buka halaman IG/FB/marketplace (lebih lambat)
+    "ai_base_url": "https://ai.helipod.io/v1",
+    "ai_model": "deepseek-v4.1-flash",
+    "ai_api_key": "",
+    "ai_konkuren": "3",       # lead yang diproses bersamaan
+    # Cleansing otomatis oleh validasi AI (keputusan user 2026-12-18: semua aktif).
+    "ai_fix_nama": "1",       # rename nama SEO/berantakan (nama asli → nama_gmaps)
+    "ai_fix_segmen": "1",     # koreksi segmen
+    "ai_fix_kota": "1",       # kota baku + alamat rapi
+    "ai_fix_kontak": "1",     # buang email/WA tidak valid
 }
+# Pengaturan yang tidak boleh dikirim apa adanya ke browser.
+PENGATURAN_RAHASIA = ("ai_api_key",)
 
 
 def _di_ruang(fn):
@@ -95,8 +111,16 @@ URUTAN = {
 }
 
 
-def _where(f, pakai_tab=True):
-    where, args = [_AKTIF], []
+def _where(f, pakai_tab=True, sertakan_disaring=False):
+    """
+    WHERE halaman Leads Komponen. Lead yang disaring (validasi AI / manual)
+    hanya muncul di tab "disaring", atau bila `sertakan_disaring` (badge tab).
+    """
+    where, args = [db.SQL_AKTIF_DASAR], []
+    if f.get("tab") == "disaring" and pakai_tab:
+        where.append("COALESCE(verifikasi, '') = 'disaring'")
+    elif not sertakan_disaring:
+        where.append("COALESCE(verifikasi, '') != 'disaring'")
     if f.get("keys"):
         keys = list(f["keys"])
         where.append(f"place_key IN ({','.join('?' * len(keys))})")
@@ -128,7 +152,12 @@ def _where(f, pakai_tab=True):
     if f.get("kanal"):
         where.append("COALESCE(kanal_kontak, '') LIKE ?")
         args.append(f"%{f['kanal']}%")
-    if pakai_tab and db._sql_tab(f.get("tab")):
+    if db.kondisi_ai(f.get("ai")):
+        where.append(db.kondisi_ai(f["ai"]))
+    if f.get("hasil_kontak"):
+        where.append("hasil_kontak = ?")
+        args.append(f["hasil_kontak"])
+    if pakai_tab and f.get("tab") != "disaring" and db._sql_tab(f.get("tab")):
         where.append(db._sql_tab(f["tab"]))
     if f.get("follow_up"):
         where.append("tanggal_follow_up IS NOT NULL AND tanggal_follow_up <= ?")
@@ -175,7 +204,8 @@ def query(f=None, urut="skor", limit=50, offset=0):
 @_di_ruang
 def hitung_tab(f=None):
     """Angka badge nav tab untuk filter aktif (tab sendiri diabaikan)."""
-    return db.hitung_tab(*_where(f or {}, pakai_tab=False))
+    return db.hitung_tab(*_where(f or {}, pakai_tab=False, sertakan_disaring=True),
+                         tabs=db.TAB_LEADS_KOMPONEN)
 
 
 @_di_ruang
@@ -382,9 +412,84 @@ def pengaturan():
     return db.pengaturan(PENGATURAN_BAWAAN)
 
 
+def samarkan(nilai):
+    """'hel_ai_AbCdEfGh...xyz_1234' → 'hel_ai_AbC…1234' (kosong tetap kosong)."""
+    t = str(nilai or "")
+    return f"{t[:10]}…{t[-4:]}" if len(t) > 16 else ("…" if t else "")
+
+
+def pengaturan_publik():
+    """Pengaturan untuk dikirim ke browser: rahasia disamarkan."""
+    atur = dict(pengaturan())
+    for k in PENGATURAN_RAHASIA:
+        atur[k] = samarkan(atur.get(k))
+    return atur
+
+
 @_di_ruang
 def simpan_pengaturan(nilai):
+    nilai = dict(nilai or {})
+    lama = db.pengaturan(PENGATURAN_BAWAAN)
+    for k in PENGATURAN_RAHASIA:
+        # Form mengirim balik nilai tersamar bila user tidak mengubahnya.
+        if k in nilai and (str(nilai[k]).strip() == samarkan(lama.get(k))
+                           or "…" in str(nilai[k])):
+            nilai.pop(k)
     return db.simpan_pengaturan(PENGATURAN_BAWAAN, nilai)
+
+
+# ─── Validasi AI (scrapers/validasi_ai.py) ───────────────────────────────────
+
+@_di_ruang
+def _where_validasi(keys=None, f=None, run_id=None):
+    """WHERE dasar kandidat validasi AI (tanpa syarat sudah/belum dicek)."""
+    if keys:
+        keys = [k for k in dict.fromkeys(keys) if k]
+        return f"place_key IN ({','.join('?' * len(keys))})", keys
+    if run_id:
+        return (f"{_AKTIF} AND place_key IN (SELECT place_key FROM run_leads "
+                f"WHERE run_id = ? AND jenis = 'baru')"), [run_id]
+    # Filter halaman Leads (segmen, kota, tab, ...) — _where sudah memuat SQL aktif.
+    klausa, args = _where(dict(f or {}))
+    return klausa.replace(" WHERE ", "", 1), args
+
+
+@_di_ruang
+def keys_validasi(keys=None, f=None, run_id=None, ulang=False, batas=0):
+    """Lead yang akan divalidasi AI (lihat db.keys_validasi)."""
+    return db.keys_validasi(*_where_validasi(keys, f, run_id), ulang=ulang, batas=batas)
+
+
+@_di_ruang
+def hitung_validasi(keys=None, f=None):
+    return db.hitung_validasi(*_where_validasi(keys, f))
+
+
+simpan_ai = _di_ruang(db.simpan_ai)
+kembalikan_nama_ai = _di_ruang(db.kembalikan_nama_ai)
+
+
+@_di_ruang
+def kembalikan(keys):
+    """Keluarkan lead dari tab Disaring (ditandai sudah dicek user)."""
+    return db.set_verifikasi(keys, "valid", "")
+
+
+@_di_ruang
+def terapkan_nama_ai(place_key):
+    """Pakai `nama_bersih` saran AI sebagai nama lead (dikunci seperti edit manual)."""
+    import json
+    row = db.get(place_key)
+    if not row:
+        return None
+    try:
+        saran = json.loads(row.get("ai_saran") or "{}")
+    except ValueError:
+        saran = {}
+    nama = str(saran.get("nama_bersih") or "").strip()
+    if not nama:
+        return None
+    return edit_lead(place_key, {"nama_bisnis": nama})
 
 
 # ─── Nomor surat harian ───────────────────────────────────────────────────────

@@ -73,6 +73,42 @@
   {% endfor %}
 </div>
 
+<!-- Nexa Event — vendor acara (database terpisah) -->
+<div class="row g-3 mb-4">
+  {% for label, nilai, warna, link, ikon in [
+      ('Vendor Nexa Event', stats_nexaevent.total, '#c2255c', '/nexaevent/leads', 'stars'),
+      ('Perlu direview', stats_nexaevent.perlu_review, '#f59f00', '/nexaevent/leads?tab=review', 'clipboard-check'),
+      ('Disetujui, siap dihubungi', stats_nexaevent.siap_kontak, '#2b8a3e', '/nexaevent/leads?tab=disetujui', 'send-check'),
+      ('Follow-up vendor hari ini', stats_nexaevent.follow_up_hari_ini, '#fd7e14', '/nexaevent/leads?tab=fu&urut=follow_up', 'alarm')] %}
+  <div class="col-6 col-md-3">
+    <a href="{{ link }}" class="text-decoration-none">
+      <div class="stat-card" style="border-left-color:{{ warna }}">
+        <div class="stat-num">{{ nilai }}</div>
+        <div class="stat-label"><i class="bi bi-{{ ikon }} me-1"></i>{{ label }}</div>
+      </div>
+    </a>
+  </div>
+  {% endfor %}
+</div>
+
+<!-- Nexstadia — pemilik venue olahraga (database terpisah) -->
+<div class="row g-3 mb-4">
+  {% for label, nilai, warna, link, ikon in [
+      ('Lead Venue Nexstadia', stats_nexstadia.total, '#2b8a3e', '/nexstadia/leads', 'trophy'),
+      ('Prioritas Tinggi', stats_nexstadia.tinggi, '#e03131', '/nexstadia/leads?tier=Tinggi', 'fire'),
+      ('Booking masih manual', stats_nexstadia.manual, '#f08c00', '/nexstadia/leads?booking=Manual+%28WA%2Ftelepon%29', 'chat-dots'),
+      ('Follow-up Nexstadia hari ini', stats_nexstadia.follow_up_hari_ini, '#fd7e14', '/nexstadia/leads?tab=fu&urut=follow_up', 'alarm')] %}
+  <div class="col-6 col-md-3">
+    <a href="{{ link }}" class="text-decoration-none">
+      <div class="stat-card" style="border-left-color:{{ warna }}">
+        <div class="stat-num">{{ nilai }}</div>
+        <div class="stat-label"><i class="bi bi-{{ ikon }} me-1"></i>{{ label }}</div>
+      </div>
+    </a>
+  </div>
+  {% endfor %}
+</div>
+
 {% if stats.per_jasa %}
 <div class="card mb-4">
   <div class="card-header bg-white d-flex justify-content-between align-items-center">

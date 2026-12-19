@@ -42,7 +42,25 @@ function switchMode(mode) {
   // nonaktif untuk Pilih Toko (bisa ratusan produk = ratusan halaman).
   const cb = document.getElementById('bacaVarian');
   if (cb) cb.checked = bacaLokal('varian:' + mode, mode === 'keyword_toko' ? '1' : '0') === '1';
-  if (showStores) loadStores();
+  // "Semua produk" hanya berlaku untuk mode toko; di Cari Produk angka Max dipakai.
+  document.getElementById('semuaWrap').style.display = showStores ? 'block' : 'none';
+  toggleSemua(document.getElementById('semuaProduk'));
+  if (showStores) { loadStores(); muatGrup(); }
+}
+
+function modeAktif() {
+  return document.querySelector('input[name="mode"]:checked').value;
+}
+
+function semuaAktif() {
+  const m = modeAktif();
+  return (m === 'toko' || m === 'keyword_toko') && document.getElementById('semuaProduk').checked;
+}
+
+function toggleSemua(cb) {
+  const aktif = semuaAktif();
+  document.getElementById('maxPriceResults').disabled = aktif;
+  document.getElementById('semuaInfo').style.display = (cb && cb.checked) ? 'block' : 'none';
 }
 
 /* ── Metode median (dua select disinkronkan) ── */
@@ -101,6 +119,7 @@ function loadStores() {
     if (!el) return;
     if (!STORES.length) {
       el.innerHTML = '<div class="text-muted small">Belum ada toko. Tambah di bawah.</div>';
+      renderKepalaToko();
       return;
     }
     let html = '';
@@ -138,7 +157,214 @@ function loadStores() {
       });
     });
     el.innerHTML = html;
+    renderKepalaToko();
   });
+}
+
+/* ── Pilih semua toko ── */
+
+function tokoTercentang() {
+  return Array.from(document.querySelectorAll('.store-cb:checked')).map(c => c.value);
+}
+
+function renderKepalaToko() {
+  const head = document.getElementById('storeHead');
+  if (!head) return;
+  const n = STORES.length;
+  if (!n) { head.innerHTML = ''; return; }
+  const plats = ['tokopedia', 'shopee'].filter(p => STORES.some(s => s.platform === p));
+  const tautan = plats.length > 1 ? plats.map(p =>
+    `<a href="#" class="text-decoration-none" onclick="centangPlatform('${p}'); return false;">semua ${p === 'tokopedia' ? 'Tokopedia' : 'Shopee'}</a>`
+  ).join(' · ') : '';
+  head.innerHTML = `
+    <div class="form-check mb-0">
+      <input class="form-check-input" type="checkbox" id="cbSemuaToko" onchange="centangSemuaToko(this.checked)">
+      <label class="form-check-label" for="cbSemuaToko">Pilih semua (${n} toko)</label>
+    </div>
+    ${tautan ? `<span class="text-muted">|</span> ${tautan}` : ''}
+    <span class="ms-auto text-muted" id="storeCounter"></span>`;
+  perbaruiPenghitung();
+}
+
+function perbaruiPenghitung() {
+  const semua = document.querySelectorAll('.store-cb');
+  const n = tokoTercentang().length;
+  const el = document.getElementById('storeCounter');
+  if (el) el.textContent = `${n} dari ${semua.length} dipilih`;
+  const cb = document.getElementById('cbSemuaToko');
+  if (cb) {
+    cb.checked = semua.length > 0 && n === semua.length;
+    cb.indeterminate = n > 0 && n < semua.length;
+  }
+}
+
+function centangSemuaToko(nyala) {
+  document.querySelectorAll('.store-cb').forEach(c => { c.checked = nyala; });
+  perbaruiPenghitung();
+}
+
+function centangPlatform(plat) {
+  const ids = new Set(STORES.filter(s => s.platform === plat).map(s => s.id));
+  document.querySelectorAll('.store-cb').forEach(c => { c.checked = ids.has(c.value); });
+  perbaruiPenghitung();
+}
+
+function centangToko(ids) {
+  const set = new Set(ids || []);
+  document.querySelectorAll('.store-cb').forEach(c => { c.checked = set.has(c.value); });
+  perbaruiPenghitung();
+}
+
+document.addEventListener('change', ev => {
+  if (ev.target && ev.target.classList && ev.target.classList.contains('store-cb')) perbaruiPenghitung();
+});
+
+/* ── Grup toko + saran kata kunci ── */
+
+let GRUP = [];
+
+function grupTerpilih() {
+  const id = document.getElementById('grupPilih').value;
+  return GRUP.find(g => String(g.id) === id) || null;
+}
+
+function statusGrup(html) {
+  const el = document.getElementById('grupStatus');
+  if (el) el.innerHTML = html || '';
+}
+
+function muatGrup(pilihId) {
+  return fetch('/pricing/grup').then(r => r.json()).then(d => {
+    GRUP = d.grup || [];
+    const sel = document.getElementById('grupPilih');
+    if (!sel) return;
+    const lama = pilihId !== undefined ? String(pilihId) : sel.value;
+    sel.innerHTML = '<option value="">— tanpa grup —</option>' + GRUP.map(g =>
+      `<option value="${g.id}">${escapeHtml(g.nama)} (${g.store_ids.length} toko · ${g.kata_kunci.length} kata kunci)</option>`
+    ).join('');
+    sel.value = GRUP.some(g => String(g.id) === lama) ? lama : '';
+    tombolGrup();
+  }).catch(() => {});
+}
+
+function tombolGrup() {
+  const ada = !!grupTerpilih();
+  document.getElementById('grupHapusBtn').disabled = !ada;
+  document.getElementById('grupPerbaruiBtn').disabled = !ada;
+}
+
+function kataKunciSekarang() {
+  return (document.getElementById('kwToko').value || '').split(/[,;\n]+/)
+    .map(k => k.trim()).filter(Boolean);
+}
+
+function pilihGrup(id) {
+  tombolGrup();
+  statusGrup('');
+  const g = grupTerpilih();
+  if (!g) return;
+  centangToko(g.store_ids);
+  if (g.kata_kunci.length) {
+    // Grup berkata kunci dijalankan sebagai Keyword + Toko.
+    if (modeAktif() !== 'keyword_toko') {
+      // switchMode memuat ulang daftar toko; centang di atas ikut dipertahankan
+      // karena loadStores menyimpan centang yang ada sebelum memuat ulang.
+      document.getElementById('modeKwToko').checked = true;
+      switchMode('keyword_toko');
+    }
+    document.getElementById('kwToko').value = g.kata_kunci.join(', ');
+  }
+  statusGrup(`<span class="text-success">✓ ${g.store_ids.length} toko dicentang` +
+    (g.kata_kunci.length ? `, kata kunci: ${escapeHtml(g.kata_kunci.join(', '))}` : '') + '</span>');
+}
+
+function kirimGrup(body) {
+  return fetch('/pricing/grup', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  }).then(r => r.json());
+}
+
+function simpanGrupBaru() {
+  const ids = tokoTercentang();
+  if (!ids.length) { statusGrup('<span class="text-danger">Centang dulu toko-toko untuk grup ini.</span>'); return; }
+  const nama = (prompt('Nama grup (mis. VGA, Processor):') || '').trim();
+  if (!nama) return;
+  kirimGrup({nama, store_ids: ids, kata_kunci: kataKunciSekarang()}).then(d => {
+    if (!d.ok) { statusGrup(`<span class="text-danger">${escapeHtml(d.error || 'Gagal')}</span>`); return; }
+    muatGrup(d.grup.id).then(() => statusGrup(`<span class="text-success">✓ Grup '${escapeHtml(d.grup.nama)}' disimpan.</span>`));
+  });
+}
+
+function perbaruiGrup() {
+  const g = grupTerpilih();
+  if (!g) return;
+  const ids = tokoTercentang();
+  if (!ids.length) { statusGrup('<span class="text-danger">Tidak ada toko dicentang.</span>'); return; }
+  kirimGrup({id: g.id, nama: g.nama, store_ids: ids, kata_kunci: kataKunciSekarang()}).then(d => {
+    if (!d.ok) { statusGrup(`<span class="text-danger">${escapeHtml(d.error || 'Gagal')}</span>`); return; }
+    muatGrup(g.id).then(() => statusGrup(`<span class="text-success">✓ Grup '${escapeHtml(g.nama)}' diperbarui
+      (${d.grup.store_ids.length} toko, ${d.grup.kata_kunci.length} kata kunci).</span>`));
+  });
+}
+
+function hapusGrup() {
+  const g = grupTerpilih();
+  if (!g || !confirm(`Hapus grup '${g.nama}'? Tokonya tidak ikut terhapus.`)) return;
+  fetch('/pricing/grup/hapus', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: g.id})
+  }).then(r => r.json()).then(() => muatGrup('').then(() => statusGrup('Grup dihapus.')));
+}
+
+function saranKataKunci() {
+  const g = grupTerpilih();
+  const box = document.getElementById('saranBox');
+  if (modeAktif() !== 'keyword_toko') {
+    document.getElementById('modeKwToko').checked = true;
+    switchMode('keyword_toko');
+  }
+  const ids = tokoTercentang();
+  let nama = g ? g.nama : '';
+  if (!nama && !kataKunciSekarang().length) {
+    nama = (prompt('Saran untuk kategori apa? (mis. VGA, processor, memory)') || '').trim();
+    if (!nama) return;
+  }
+  box.style.display = 'block';
+  box.innerHTML = '<span class="small text-muted"><span class="spinner-border spinner-border-sm me-1"></span>Mencari saran...</span>';
+  fetch('/pricing/grup/saran', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({nama, store_ids: ids.length ? ids : (g ? g.store_ids : []), kata_kunci: kataKunciSekarang()})
+  }).then(r => r.json()).then(d => {
+    if (!d.ok) { box.innerHTML = `<span class="small text-danger">${escapeHtml(d.error || 'Gagal')}</span>`; return; }
+    if (!d.saran.length) {
+      box.innerHTML = `<span class="small text-muted">Belum ada saran${nama ? ` untuk '${escapeHtml(nama)}'` : ''} —
+        panen toko-toko ini sekali dulu (mode Pilih Toko), lalu coba lagi.</span>`;
+      return;
+    }
+    const judul = {seri: 'Seri', model: 'Model', spek: 'Spesifikasi', etalase: 'Dari nama etalase'};
+    const per = {};
+    d.saran.forEach(s => { (per[s.jenis] = per[s.jenis] || []).push(s); });
+    let html = `<div class="small text-muted mb-1">Saran${nama ? ` untuk <strong>${escapeHtml(nama)}</strong>` : ''}
+      (klik untuk menambah ke kolom kata kunci):</div>`;
+    Object.keys(per).forEach(j => {
+      html += `<div class="mb-1"><span class="small text-muted me-1">${judul[j] || j}:</span>` +
+        per[j].map(s => `<button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 me-1 mb-1 chip-saran"
+            data-kata="${escapeHtml(s.kata)}" onclick="tambahKata(this)"
+            title="${s.n_produk} produk di ${s.n_toko} toko">${escapeHtml(s.kata)}
+            <span class="text-muted" style="font-size:.7rem">· ${s.n_produk} produk · ${s.n_toko} toko</span></button>`).join('') +
+        '</div>';
+    });
+    box.innerHTML = html;
+  }).catch(() => { box.innerHTML = '<span class="small text-danger">Tidak bisa menghubungi server.</span>'; });
+}
+
+function tambahKata(btn) {
+  const kata = btn.getAttribute('data-kata');
+  const ada = kataKunciSekarang();
+  if (!ada.some(k => k.toLowerCase() === kata.toLowerCase())) ada.push(kata);
+  document.getElementById('kwToko').value = ada.join(', ');
+  btn.classList.remove('btn-outline-secondary');
+  btn.classList.add('btn-secondary');
+  btn.disabled = true;
 }
 
 function editStore(id) {
@@ -238,7 +464,8 @@ function runPricing() {
   const params = {
     mode: mode,
     engine: engine,
-    max_results: parseInt(document.getElementById('maxPriceResults').value) || 20,
+    // 0 = semua produk yang cocok, lintas halaman (mode toko saja).
+    max_results: semuaAktif() ? 0 : (parseInt(document.getElementById('maxPriceResults').value) || 20),
     headless: !document.getElementById('showBrowser').checked,
     use_proxy: document.getElementById('useProxy').checked,
     proxy_server: document.getElementById('proxyServer').value.trim(),
@@ -270,9 +497,9 @@ function runPricing() {
     params.store_ids = ids;
     params.baca_varian = document.getElementById('bacaVarian').checked;
     if (mode === 'keyword_toko') {
-      const kw = document.getElementById('kwToko').value.trim();
-      if (!kw) { alert('Masukkan keyword produk terlebih dahulu.'); return; }
-      params.keyword = kw;
+      const kws = kataKunciSekarang();
+      if (!kws.length) { alert('Masukkan kata kunci produk terlebih dahulu.'); return; }
+      params.keyword = kws.join(', ');
     }
   }
 

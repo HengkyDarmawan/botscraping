@@ -19,6 +19,7 @@ const EmailPopup = (() => {
     fu1: { status: 'Follow-up 1', label: 'Tandai Follow-up H+3 Terkirim', ikon: 'reply' },
     fu2: { status: 'Follow-up 2', label: 'Tandai Follow-up H+7 Terkirim', ikon: 'reply-all' },
     wa: { status: 'WA Terkirim', label: 'Tandai WA Terkirim', ikon: 'whatsapp' },
+    dm: { status: 'DM Terkirim', label: 'Tandai DM Terkirim', ikon: 'chat-dots' },
   };
 
   /** Salin teks; cadangan execCommand untuk akses lewat IP LAN (bukan localhost). */
@@ -107,7 +108,8 @@ const EmailPopup = (() => {
     const wa = tabAktif === 'wa';
     el('emCatatan').textContent = b.catatan || '';
     el('emCatatan').classList.toggle('d-none', !b.catatan);
-    el('emSubjectBaris').classList.toggle('d-none', wa);
+    // Tab tanpa subject: WhatsApp & DM (Threads/IG).
+    el('emSubjectBaris').classList.toggle('d-none', wa || tabAktif === 'dm');
     el('emSubject').value = b.subject || '';
     el('emIsi').value = b.isi || '';
     el('emSisa').innerHTML = (b.sisa && b.sisa.length)
@@ -118,7 +120,7 @@ const EmailPopup = (() => {
     el('emWaBuka').classList.toggle('disabled', !data.wa_link);
     const t = TANDAI[tabAktif] || TANDAI.pembuka;
     el('emTandai').innerHTML = `<i class="bi bi-${t.ikon} me-1"></i>${t.label}`;
-    el('emMailto').classList.toggle('d-none', wa || !data.emails.length);
+    el('emMailto').classList.toggle('d-none', wa || tabAktif === 'dm' || !data.emails.length);
   }
 
   function isiAkhir() { return el('emIsi').value; }

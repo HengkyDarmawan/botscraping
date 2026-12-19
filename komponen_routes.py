@@ -17,6 +17,7 @@ from pathlib import Path
 from flask import (Blueprint, abort, jsonify, render_template, request,
                    send_file, url_for)
 
+import ai_routes
 import db
 import db_komponen as dk
 import ekspor
@@ -26,6 +27,7 @@ from scrapers import komponen, kontak
 bp = Blueprint("komponen", __name__)
 _job = {"baru": None, "jalankan": None, "berjalan": None}
 JENIS_JOB = "komponen"
+JENIS_JOB_AI = "komponen_ai"   # validasi AI massal (scrapers/validasi_ai.py)
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
 
@@ -55,12 +57,17 @@ def halaman_scraper():
 
 
 def _tolak_bila_berjalan():
-    """Respons 409 bila scraping komponen lain masih berjalan, selain itu None."""
+    """Respons 409 bila scraping / validasi AI komponen masih berjalan, selain itu None."""
     jid = _job["berjalan"](JENIS_JOB)
     if jid:
         return jsonify({"ok": False, "job_id": jid,
                         "error": "Masih ada scraping komponen yang berjalan — tunggu "
                                  "selesai atau tekan Stop dulu."}), 409
+    jid = _job["berjalan"](JENIS_JOB_AI)
+    if jid:
+        return jsonify({"ok": False, "job_id": jid,
+                        "error": "Validasi AI komponen sedang berjalan — tunggu selesai "
+                                 "atau tekan Stop dulu."}), 409
     return None
 
 
@@ -141,6 +148,7 @@ def _filter(sumber=None):
         "tab": tab if tab and tab != "semua" else None,
         "follow_up": a.get("fu") == "1", "run": s("run"),
         "email_ganda": a.get("ganda") == "1",
+        "ai": s("ai"), "hasil_kontak": s("hasil_kontak"),
     }
 
 
@@ -164,18 +172,34 @@ def leads():
         r["nomor_wa"] = kontak.nomor_wa(r)
         r["email_semua"] = kontak.email_semua(r)
         r["email_ganda"] = ganda.get(r["place_key"], [])
+        ai_routes.siapkan_baris(r)
     total_hal = max((total + per - 1) // per, 1)
+    opsi_segmen = dk.nilai_unik("segmen")
+    opsi_kota = dk.nilai_unik("kota")
+    target = [
+        ai_routes.pilih("tab", "Status kontak", [
+            ("belum", "Belum dikontak"), ("sudah", "Sudah dikontak"),
+            ("fu", "Follow-up hari ini"), ("dipin", "Dipin"), ("ai_valid", "Sudah valid (AI)")]),
+        ai_routes.kontak_target(),
+        ai_routes.pilih("segmen", "Segmen", opsi_segmen),
+        ai_routes.pilih("kota", "Kota", opsi_kota),
+        ai_routes.pilih("tier", "Prioritas", komponen.URUTAN_TIER, lebar=4),
+        ai_routes.pilih("website", "Website", [("ada", "Punya"), ("tidak", "Tanpa")], lebar=4),
+        ai_routes.angka("skor_min", "Skor min"),
+        ai_routes.pilih("status", "Status CRM", komponen.STATUS_PILIHAN, lebar=12),
+    ]
     return render_template(
         "komponen_leads.html", leads=rows, total=total, halaman=hal,
         total_halaman=total_hal, f=f, urut=urut,
         args={k: v for k, v in request.args.items() if k != "hal"},
-        tabs=db.TAB_LEADS, tab_aktif=f["tab"] or "semua", jumlah_tab=dk.hitung_tab(f),
-        opsi_segmen=dk.nilai_unik("segmen"), opsi_tier=komponen.URUTAN_TIER,
-        opsi_area=dk.nilai_unik("area_pencarian"), opsi_kota=dk.nilai_unik("kota"),
+        tabs=db.TAB_LEADS_KOMPONEN, tab_aktif=f["tab"] or "semua", jumlah_tab=dk.hitung_tab(f),
+        opsi_segmen=opsi_segmen, opsi_tier=komponen.URUTAN_TIER,
+        opsi_area=dk.nilai_unik("area_pencarian"), opsi_kota=opsi_kota,
         opsi_status=komponen.STATUS_PILIHAN, stats=dk.stats(),
         opsi_segmen_edit=komponen.NAMA_SEGMEN, jumlah_ganda=len(ganda),
-        atur=dk.pengaturan(), masalah_template=dok.cek_template(),
+        atur=dk.pengaturan_publik(), masalah_template=dok.cek_template(),
         ada_profil=bool(dok.company_profile()),
+        **ai_routes.konteks("komponen", target, ("q", "area", "run", "ganda", "kanal", "ai")),
     )
 
 
@@ -446,7 +470,7 @@ def email(place_key):
 @bp.route("/komponen/pengaturan", methods=["GET", "POST"])
 def pengaturan():
     if request.method == "GET":
-        return jsonify(dk.pengaturan())
+        return jsonify(dk.pengaturan_publik())
     d = request.json or {}
     try:
         contoh = dok.bentuk_nomor(d.get("pola_nomor") or dk.pengaturan()["pola_nomor"],
@@ -456,4 +480,10 @@ def pengaturan():
                 raise ValueError("Hari follow-up harus berupa angka.")
     except ValueError as e:
         return jsonify({"ok": False, "error": str(e)}), 400
-    return jsonify({"ok": True, "pengaturan": dk.simpan_pengaturan(d), "contoh": contoh})
+    for k in ("ai_konkuren",):
+        if k in d and not str(d[k]).strip().isdigit():
+            return jsonify({"ok": False, "error": "Jumlah paralel AI harus berupa angka."}), 400
+    dk.simpan_pengaturan(d)
+    return jsonify({"ok": True, "pengaturan": dk.pengaturan_publik(), "contoh": contoh})
+
+

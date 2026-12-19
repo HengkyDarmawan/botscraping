@@ -35,8 +35,12 @@ BASE_DIR = Path(__file__).resolve().parent
 # asyncio.run/gather/to_thread menyalin context, sehingga satu job yang dibungkus
 # `with db.ruang("komponen")` menulis ke komponen.db sampai selesai.
 RUANG_PATH = {
-    "webdev":   BASE_DIR / "data" / "leads.db",
-    "komponen": BASE_DIR / "data" / "komponen.db",
+    "webdev":    BASE_DIR / "data" / "leads.db",
+    "komponen":  BASE_DIR / "data" / "komponen.db",
+    # Prospek Nexstadia: pemilik venue olahraga (lihat scrapers/nexstadia.py).
+    "nexstadia": BASE_DIR / "data" / "nexstadia.db",
+    # Nexa Event: calon vendor rekanan acara (lihat scrapers/nexaevent.py).
+    "nexaevent": BASE_DIR / "data" / "nexaevent.db",
 }
 _RUANG = ContextVar("ruang_db", default="webdev")
 
@@ -61,7 +65,17 @@ KOLOM_MILIK_USER = {"status_leads", "catatan", "tanggal_follow_up", "first_seen_
                     "dipin",
                     # hasil verifikasi manual & saringan kualitas — diputuskan
                     # di luar scraping, jadi scraping ulang tidak menimpanya
-                    "verifikasi", "alasan_saring", "tanggal_verifikasi"}
+                    "verifikasi", "alasan_saring", "tanggal_verifikasi",
+                    # ruang nexstadia: BD pemilik lead
+                    "bd", "bd_diklaim",
+                    # ruang nexaevent: hasil review manusia sebelum kontak
+                    "status_review", "catatan_review", "direview_oleh", "tanggal_review",
+                    "kelayakan_manual",
+                    # hasil validasi AI (scrapers/validasi_ai.py) — semua ruang
+                    "ai_status", "ai_skor", "ai_alasan", "ai_bukti", "ai_saran",
+                    "ai_tanggal", "ai_versi", "ai_pembuka",
+                    # umpan balik BD setelah menghubungi lead
+                    "hasil_kontak", "tanggal_hasil_kontak"}
 _KOLOM_MILIK_USER = KOLOM_MILIK_USER
 
 SCHEMA_LEADS = """
@@ -299,6 +313,18 @@ CREATE TABLE IF NOT EXISTS mp_runs (
     started_at   TEXT,
     finished_at  TEXT
 );
+
+-- Grup toko ("VGA" = jayapc + expert + ...) beserta kata kuncinya. Dipilih
+-- di UI untuk mencentang tokonya sekaligus; satu run = semua kata kunci di
+-- semua toko grup. Diketik user, jadi `mp_hapus('semua')` tidak menghapusnya.
+CREATE TABLE IF NOT EXISTS mp_grup (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    nama        TEXT NOT NULL,
+    store_ids   TEXT DEFAULT '[]',   -- JSON list id toko
+    kata_kunci  TEXT DEFAULT '[]',   -- JSON list kata kunci
+    created_at  TEXT,
+    updated_at  TEXT
+);
 """
 
 # Alias lama: seluruh skema ruang web-dev.
@@ -337,6 +363,14 @@ KOLOM_KONTAK = {
     "nama_sapaan":        "TEXT",
     # 1 = domain email terbukti bisa menerima email (cek MX), 0 = tidak.
     "email_valid":        "INTEGER",
+    # Umpan balik BD setelah menghubungi (HASIL_KONTAK): nomor salah, bukan
+    # usaha ini, tidak relevan, tidak merespons, tertarik.
+    "hasil_kontak":         "TEXT",
+    "tanggal_hasil_kontak": "TEXT",
+    # Kolom yang diedit user / ditulis AI (dipisah koma) — tidak ditimpa
+    # scraping ulang. Nama asli Google Maps disimpan saat nama_bisnis diganti.
+    "kolom_dikunci":    "TEXT",
+    "nama_gmaps":       "TEXT",
 }
 
 # Kolom yang hanya ada di ruang komponen (proposal ISB).
@@ -431,6 +465,10 @@ def get_conn():
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA_LEADS)
             _pastikan_kolom(conn, "businesses", KOLOM_KONTAK)
+            # Validasi AI (scrapers/validasi_ai.py) dipakai semua ruang.
+            from scrapers.komponen import KOLOM_AI as _KOLOM_AI
+            _pastikan_kolom(conn, "businesses", _KOLOM_AI)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_biz_ai ON businesses(ai_status)")
             conn.executescript(SCHEMA_BERSAMA)
             _pastikan_kolom(conn, "dilewati", {"mode": "TEXT DEFAULT ''"})
             if nama == "webdev":
@@ -451,6 +489,20 @@ def get_conn():
                 conn.executescript(SCHEMA_KOMPONEN)
                 conn.execute("CREATE INDEX IF NOT EXISTS idx_biz_segmen "
                              "ON businesses(segmen)")
+                if nama == "nexaevent":
+                    from scrapers.nexaevent import KOLOM_DB as _KOLOM_NEXAEVENT
+                    from scrapers.nexaevent import SCHEMA_KUNJUNGAN
+                    _pastikan_kolom(conn, "businesses", _KOLOM_NEXAEVENT)
+                    conn.executescript(SCHEMA_KUNJUNGAN)
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_biz_review "
+                                 "ON businesses(status_review)")
+                if nama == "nexstadia":
+                    from scrapers.nexstadia import KOLOM_DB as _KOLOM_NEXSTADIA
+                    _pastikan_kolom(conn, "businesses", _KOLOM_NEXSTADIA)
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_biz_kota "
+                                 "ON businesses(kota)")
+                    conn.execute("CREATE INDEX IF NOT EXISTS idx_biz_booking "
+                                 "ON businesses(status_booking)")
             conn.commit()
             _conns[nama] = conn
         return conn
@@ -652,6 +704,12 @@ def upsert_business(row, sentuh_scrape=True):
         if _RUANG.get() == "komponen":
             from scrapers import komponen
             komponen.nilai_lead(row, jumlah_cabang=hitung_cabang(row.get("nama_bisnis")))
+        elif _RUANG.get() == "nexstadia":
+            from scrapers import nexstadia
+            nexstadia.nilai_lead(row, jumlah_cabang=hitung_cabang(row.get("nama_bisnis")))
+        elif _RUANG.get() == "nexaevent":
+            from scrapers import nexaevent
+            nexaevent.nilai_lead(row, jumlah_cabang=hitung_cabang(row.get("nama_bisnis")))
         else:
             from scrapers import scoring
             scoring.nilai_lead(row, jumlah_cabang=hitung_cabang(row.get("nama_bisnis")))
@@ -833,12 +891,59 @@ _SQL_SUDAH = (f"(COALESCE(tanggal_dihubungi, '') != '' OR "
               f"{_STATUS} NOT IN ({_DAFTAR_BELUM}))")
 _SQL_SELESAI = f"{_STATUS} IN ({_DAFTAR_SELESAI})"
 
+# Umpan balik BD setelah menghubungi lead (kolom hasil_kontak). Tiga yang
+# pertama berarti datanya buruk → lead disembunyikan (validasi_ai.catat_hasil_kontak).
+HASIL_KONTAK = [("nomor_salah", "Nomor salah / tidak aktif"),
+                ("bukan_usaha", "Bukan usaha ini"),
+                ("tidak_relevan", "Tidak relevan"),
+                ("tidak_respon", "Tidak merespons"),
+                ("tertarik", "Tertarik / potensial")]
+HASIL_KONTAK_BURUK = ("nomor_salah", "bukan_usaha", "tidak_relevan")
+_DAFTAR_BURUK = ", ".join(f"'{s}'" for s in HASIL_KONTAK_BURUK)
+
+# Lead "Siap Dihubungi": dinilai valid oleh AI, punya WA/email, belum
+# dikontak, dan tidak pernah ditandai BD sebagai data buruk.
+_SQL_ADA_KONTAK = "(COALESCE(whatsapp_link, '') != '' OR COALESCE(email, '') != '')"
+
+
+def _sql_siap_kontak():
+    valid = "ai_status = 'valid'"
+    if _RUANG.get() == "webdev":
+        # Klien Website: verifikasi manual 'valid' setara dengan lolos AI.
+        valid = "(ai_status = 'valid' OR verifikasi = 'valid')"
+    return (f"{valid} AND {_SQL_ADA_KONTAK} AND NOT {_SQL_SUDAH} AND "
+            f"COALESCE(hasil_kontak, '') NOT IN ({_DAFTAR_BURUK})")
+
+
+def kondisi_ai(nilai):
+    """Kondisi SQL filter "Status AI" (belum / valid / ragu / tidak_valid)."""
+    return {"belum": "ai_status IS NULL", "valid": "ai_status = 'valid'",
+            "ragu": "ai_status = 'ragu'",
+            "tidak_valid": "ai_status = 'tidak_valid'"}.get(nilai or "")
+
+
 # (kunci, label) — urutan tampil nav tab.
 TAB_LEADS = [("semua", "Semua"), ("dipin", "Dipin"), ("belum", "Belum Dikontak"),
              ("sudah", "Sudah Dikontak"), ("fu", "Follow-up Hari Ini"),
              ("selesai", "Selesai")]
-# Klien Website: + antrean verifikasi manual & lead yang disaring kualitas.
-TAB_LEADS_WEB = TAB_LEADS + [("verif", "Belum Diverifikasi"), ("disaring", "Disaring")]
+TAB_SIAP_KONTAK = ("siap_kontak", "Siap Dihubungi")
+# Klien Website: antrean siap kontak + verifikasi manual & lead yang disaring.
+TAB_LEADS_WEB = [TAB_SIAP_KONTAK] + TAB_LEADS + [
+    ("verif", "Belum Diverifikasi"), ("ai_belum", "Belum Dicek AI"), ("disaring", "Disaring")]
+# Distributor Komponen: + hasil validasi AI (scrapers/validasi_ai.py).
+TAB_LEADS_KOMPONEN = [TAB_SIAP_KONTAK] + TAB_LEADS + [
+    ("ai_valid", "Valid (AI)"), ("ai_belum", "Belum Dicek AI"), ("ai_ragu", "Ragu (AI)"),
+    ("disaring", "Disaring")]
+# Nexstadia: antrean BD di depan (wajib lolos AI, lihat nexstadia.alasan_belum_siap).
+TAB_LEADS_NEXSTADIA = [("siap", "Siap BD")] + TAB_LEADS + [
+    ("ai_belum", "Belum Dicek AI"), ("disaring", "Disaring")]
+# Nexa Event: review dulu, baru kontak. AI menolak yang jelas tidak valid dan
+# merekomendasikan yang valid (tab "Rekomendasi AI").
+TAB_LEADS_NEXAEVENT = [("review", "Perlu Review"), ("ai_setujui", "Rekomendasi AI: Setujui"),
+                       ("disetujui", "Disetujui, siap kontak"),
+                       ("dihubungi", "Sudah dihubungi · atur meeting"),
+                       ("meeting", "Meeting terjadwal")] + TAB_LEADS + [
+    ("ai_belum", "Belum Dicek AI"), ("ditolak", "Ditolak")]
 
 
 def _sql_tab(tab):
@@ -853,6 +958,25 @@ def _sql_tab(tab):
         "selesai": _SQL_SELESAI,
         "verif": "COALESCE(verifikasi, '') = ''",
         "disaring": _SQL_DISARING,
+        # Validasi AI (semua ruang).
+        "siap_kontak": _sql_siap_kontak(),
+        "ai_setujui": ("COALESCE(status_review, 'Belum direview') = 'Belum direview' "
+                       "AND ai_status = 'valid'"),
+        "ai_belum": "ai_status IS NULL",
+        "ai_valid": "ai_status = 'valid'",
+        "ai_ragu": "ai_status = 'ragu'",
+        # Ruang nexstadia: lolos saringan "Lead Siap BD" & belum dihubungi.
+        "siap": f"COALESCE(siap_bd, 0) = 1 AND NOT {_SQL_SUDAH}",
+        # Ruang nexaevent: review manusia sebelum kontak.
+        "review": "COALESCE(status_review, 'Belum direview') = 'Belum direview'",
+        "disetujui": f"status_review = 'Disetujui' AND NOT {_SQL_SUDAH}",
+        # Nexa Event: sudah di-WA/DM, belum selesai → tempat "Set meeting".
+        "dihubungi": f"status_review = 'Disetujui' AND {_SQL_SUDAH} AND NOT {_SQL_SELESAI}",
+        # Nexa Event: punya jadwal kunjungan mendatang (tabel kunjungan_* ada di nexaevent.db).
+        "meeting": ("place_key IN (SELECT s.place_key FROM kunjungan_stop s JOIN kunjungan_rencana r "
+                    f"ON r.id = s.rencana_id WHERE r.tanggal >= '{hari_ini}' "
+                    "AND s.status NOT IN ('Batal / reschedule', 'Selesai dikunjungi'))"),
+        "ditolak": "status_review = 'Ditolak'",
     }.get(tab)
 
 
@@ -1144,6 +1268,18 @@ def _sudah_disentuh(r):
             or r.get("verifikasi") == "valid")
 
 
+# Lead yang disembunyikan validasi AI / umpan balik BD tidak ikut direset oleh
+# saringan kualitas — keputusannya bukan berasal dari aturan kualitas.py.
+AWALAN_SARING_AI = "AI: "
+AWALAN_SARING_BD = "BD: "
+
+
+def disaring_permanen(r):
+    return (r.get("verifikasi") == "disaring"
+            and str(r.get("alasan_saring") or "").startswith((AWALAN_SARING_AI,
+                                                              AWALAN_SARING_BD)))
+
+
 def saring_kualitas(cb=None):
     """
     Bersihkan seluruh lead ruang Klien Website dengan scrapers/kualitas.py:
@@ -1182,12 +1318,12 @@ def saring_kualitas(cb=None):
             scoring.nilai_lead(r, jumlah_cabang=max(len(lokasi.get(nama, ())), 1))
         except Exception:
             pass
-        if r.get("verifikasi") == "disaring":
+        if r.get("verifikasi") == "disaring" and not disaring_permanen(r):
             r["verifikasi"], r["alasan_saring"] = "", ""
 
     alasan = {}
     for r in rows:
-        if not _sudah_disentuh(r):
+        if not _sudah_disentuh(r) and r.get("verifikasi") != "disaring":
             a = kualitas.alasan_sampah(r)
             if a:
                 alasan[r["place_key"]] = a
@@ -1199,7 +1335,8 @@ def saring_kualitas(cb=None):
         per_kelompok.setdefault(akar, []).append(key)
     per_key = {r["place_key"]: r for r in rows}
     for anggota in per_kelompok.values():
-        calon = [per_key[k] for k in anggota if k not in alasan]
+        calon = [per_key[k] for k in anggota
+                 if k not in alasan and not disaring_permanen(per_key[k])]
         if len(calon) < 2:
             continue
         calon.sort(key=lambda r: (not _sudah_disentuh(r), not r.get("email"),
@@ -1350,7 +1487,7 @@ def bersihkan_tertunda():
 
 # ─── CRM: status & jadwal follow-up (ruang aktif) ─────────────────────────────
 
-_KANAL = {"Email Terkirim": "email", "WA Terkirim": "wa"}
+_KANAL = {"Email Terkirim": "email", "WA Terkirim": "wa", "DM Terkirim": "dm"}
 # Status yang berarti urusan dengan lead ini selesai — jadwal follow-up dikosongkan.
 STATUS_SELESAI = ("Deal", "Tidak Tertarik", "Jangan Hubungi")
 
@@ -1621,7 +1758,8 @@ def _where_leads(tier=None, jasa_utama=None, area=None, status_leads=None,
                  punya_wa=None, skor_min=None, skor_max=None, q=None,
                  run=None, kontak=None, follow_up=False, tanpa_opt_out=False,
                  website=None, kota=None, kanal=None, tab=None, verif=None,
-                 kecuali=None, sertakan_disaring=False, **_abaikan):
+                 kecuali=None, sertakan_disaring=False, ai=None, keys=None,
+                 hasil_kontak=None, **_abaikan):
     """
     WHERE halaman Database Leads. Return (klausa, args).
 
@@ -1637,6 +1775,15 @@ def _where_leads(tier=None, jasa_utama=None, area=None, status_leads=None,
         where.append("COALESCE(verifikasi, '') = ''")
     elif verif == "valid":
         where.append("verifikasi = 'valid'")
+    if kondisi_ai(ai):
+        where.append(kondisi_ai(ai))
+    if hasil_kontak:
+        where.append("hasil_kontak = ?")
+        args.append(hasil_kontak)
+    if keys:
+        keys = list(keys)
+        where.append(f"place_key IN ({','.join('?' * len(keys))})")
+        args += keys
     kecuali = [k for k in (kecuali or []) if k][:500]
     if kecuali:
         where.append(f"place_key NOT IN ({','.join('?' * len(kecuali))})")
@@ -2151,6 +2298,101 @@ def mp_products_semua(store_ids=None, is_own=None, batas=0):
         return [dict(r) for r in get_conn().execute(sql, args).fetchall()]
 
 
+def mp_varian_hari_ini(parent_key):
+    """Baris varian listing `parent_key` yang sudah dibaca HARI INI.
+
+    Dipakai `mp_varian.perluas_varian` supaya listing yang sama tidak membuka
+    halaman produknya dua kali dalam sehari (mis. ditemukan oleh 'rtx' lalu
+    oleh '5090' di run berikutnya). [] bila belum dibaca hari ini.
+    """
+    if not parent_key:
+        return []
+    with _lock:
+        return [dict(r) for r in get_conn().execute(
+            "SELECT * FROM mp_products WHERE parent_key = ? "
+            "AND substr(last_seen_at, 1, 10) = ? ORDER BY harga",
+            (parent_key, _now()[:10])).fetchall()]
+
+
+# ── Grup toko ──
+
+def _grup_dict(r):
+    d = dict(r)
+    for k in ("store_ids", "kata_kunci"):
+        try:
+            d[k] = json.loads(d.get(k) or "[]")
+        except (TypeError, ValueError):
+            d[k] = []
+    return d
+
+
+def mp_grup_list():
+    with _lock:
+        return [_grup_dict(r) for r in get_conn().execute(
+            "SELECT * FROM mp_grup ORDER BY nama COLLATE NOCASE").fetchall()]
+
+
+def mp_grup_simpan(nama, store_ids=None, kata_kunci=None, grup_id=None):
+    """Insert (tanpa `grup_id`) atau update grup. Return dict grup tersimpan."""
+    nama = str(nama or "").strip()
+    if not nama:
+        raise ValueError("Nama grup wajib diisi")
+    ids = [str(s) for s in (store_ids or []) if s]
+    kk, lihat = [], set()
+    for k in kata_kunci or []:
+        k = re.sub(r"\s+", " ", str(k or "")).strip()
+        if k and k.lower() not in lihat:
+            lihat.add(k.lower())
+            kk.append(k)
+    now = _now()
+    with _lock:
+        conn = get_conn()
+        kembar = conn.execute(
+            "SELECT id FROM mp_grup WHERE lower(nama) = lower(?) AND id != ?",
+            (nama, int(grup_id or 0))).fetchone()
+        if kembar:
+            raise ValueError(f"Grup '{nama}' sudah ada")
+        if grup_id:
+            cur = conn.execute(
+                "UPDATE mp_grup SET nama = ?, store_ids = ?, kata_kunci = ?, "
+                "updated_at = ? WHERE id = ?",
+                (nama, json.dumps(ids), json.dumps(kk, ensure_ascii=False), now,
+                 int(grup_id)))
+            if not cur.rowcount:
+                raise ValueError("Grup tidak ditemukan")
+            gid = int(grup_id)
+        else:
+            cur = conn.execute(
+                "INSERT INTO mp_grup (nama, store_ids, kata_kunci, created_at, "
+                "updated_at) VALUES (?, ?, ?, ?, ?)",
+                (nama, json.dumps(ids), json.dumps(kk, ensure_ascii=False), now, now))
+            gid = cur.lastrowid
+        conn.commit()
+        return _grup_dict(conn.execute("SELECT * FROM mp_grup WHERE id = ?",
+                                       (gid,)).fetchone())
+
+
+def mp_grup_hapus(grup_id):
+    with _lock:
+        conn = get_conn()
+        cur = conn.execute("DELETE FROM mp_grup WHERE id = ?", (int(grup_id or 0),))
+        conn.commit()
+        return bool(cur.rowcount)
+
+
+def _grup_buang_toko(conn, store_id=None):
+    """Keluarkan `store_id` (None = semua toko) dari setiap grup. Pegang _lock."""
+    for r in conn.execute("SELECT id, store_ids FROM mp_grup").fetchall():
+        try:
+            ids = json.loads(r["store_ids"] or "[]")
+        except (TypeError, ValueError):
+            ids = []
+        sisa = [] if store_id is None else [i for i in ids if i != store_id]
+        if sisa != ids:
+            conn.execute("UPDATE mp_grup SET store_ids = ?, updated_at = ? "
+                         "WHERE id = ?", (json.dumps(sisa), _now(), r["id"]))
+
+
 def mp_riwayat_harga(product_key, batas=60):
     with _lock:
         return [dict(r) for r in get_conn().execute(
@@ -2572,6 +2814,7 @@ def mp_hapus(scope, nilai=None):
             jalan("mp_products", "DELETE FROM mp_products WHERE store_id = ?", (nilai,))
             jalan("mp_etalase", "DELETE FROM mp_etalase WHERE store_id = ?", (nilai,))
             jalan("mp_stores", "DELETE FROM mp_stores WHERE id = ?", (nilai,))
+            _grup_buang_toko(conn, nilai)
         elif scope == "produk":
             jalan("mp_price_history",
                   "DELETE FROM mp_price_history WHERE product_key = ?", (nilai,))
@@ -2591,6 +2834,9 @@ def mp_hapus(scope, nilai=None):
             for t in ("mp_price_history", "mp_products", "mp_etalase",
                       "mp_runs", "mp_stores"):
                 jalan(t, f"DELETE FROM {t}")
+            # Grup & kata kuncinya diketik user — dipertahankan, hanya daftar
+            # tokonya dikosongkan karena tokonya sudah tidak ada.
+            _grup_buang_toko(conn, None)
 
         conn.commit()
     return hasil
@@ -2620,3 +2866,157 @@ if __name__ == "__main__":
     for k, v in stats().items():
         print(f"  {k}: {v}")
     print("  marketplace:", mp_stats())
+
+
+# ─── Validasi AI (scrapers/validasi_ai.py) — generik, ruang aktif ────────────
+
+def keys_validasi(klausa, args, ulang=False, batas=0):
+    """
+    place_key kandidat validasi AI untuk WHERE `klausa` (tanpa kata WHERE),
+    skor tertinggi dulu. `ulang`=False → yang sudah divalidasi dilewati
+    (keputusan user: tidak dicek lagi kecuali disuruh). `batas` 0 = semua.
+    """
+    if not klausa:
+        return []
+    if not ulang:
+        klausa += " AND ai_status IS NULL"
+    sql = (f"SELECT place_key FROM businesses WHERE {klausa} "
+           f"ORDER BY COALESCE(skor_pembeli, 0) DESC")
+    if batas and int(batas) > 0:
+        sql += f" LIMIT {int(batas)}"
+    with _lock:
+        return [r["place_key"] for r in get_conn().execute(sql, args).fetchall()]
+
+
+def hitung_validasi(klausa, args):
+    """{"total", "belum", "sudah"} kandidat validasi — untuk dialog jumlah lead."""
+    if not klausa:
+        return {"total": 0, "belum": 0, "sudah": 0}
+    with _lock:
+        r = get_conn().execute(
+            f"SELECT COUNT(*) AS total, COALESCE(SUM(CASE WHEN ai_status IS NULL "
+            f"THEN 1 ELSE 0 END), 0) AS belum FROM businesses WHERE {klausa}", args).fetchone()
+    return {"total": r["total"], "belum": r["belum"], "sudah": r["total"] - r["belum"]}
+
+
+def simpan_ai(place_key, nilai, nama_bisnis=""):
+    """
+    Tulis kolom hasil validasi AI (+ perbaikan data) ke satu lead dan catat
+    perubahan kolom data di business_changes. `nilai` = {kolom: nilai baru}.
+    """
+    if not nilai:
+        return
+    kolom_valid = set(_kolom_tabel())
+    nilai = {k: v for k, v in nilai.items() if k in kolom_valid}
+    if not nilai:
+        return
+    with _lock:
+        conn = get_conn()
+        lama = conn.execute("SELECT * FROM businesses WHERE place_key = ?",
+                            (place_key,)).fetchone()
+        if not lama:
+            return
+        lama = dict(lama)
+        sekarang = _now()
+        catat = [(place_key, nama_bisnis or lama.get("nama_bisnis"), k,
+                  str(lama.get(k) or ""), str(v or ""), sekarang)
+                 for k, v in nilai.items()
+                 if not k.startswith("ai_") and str(lama.get(k) or "") != str(v or "")]
+        kolom = list(nilai)
+        conn.execute(f"UPDATE businesses SET {', '.join(f'{k} = ?' for k in kolom)} "
+                     f"WHERE place_key = ?", [nilai[k] for k in kolom] + [place_key])
+        if catat:
+            conn.executemany(
+                "INSERT INTO business_changes (place_key, nama_bisnis, field, nilai_lama, "
+                "nilai_baru, changed_at) VALUES (?, ?, ?, ?, ?, ?)", catat)
+        conn.commit()
+
+
+def kembalikan_nama_ai(place_key):
+    """
+    Batalkan rename dari AI: nama_bisnis kembali ke nama Google Maps. Tetap
+    dikunci dan dihapus dari daftar tulisan AI, jadi validasi berikutnya
+    menganggapnya keputusan user dan tidak me-rename lagi.
+    """
+    import json
+
+    from scrapers import kualitas
+    row = get(place_key)
+    if not row or not row.get("nama_gmaps"):
+        return None
+    try:
+        saran = json.loads(row.get("ai_saran") or "{}")
+    except ValueError:
+        saran = {}
+    (saran.get("diterapkan") or {}).pop("nama_bisnis", None)
+    kunci = kolom_terkunci(row) | {"nama_bisnis"}
+    simpan_ai(place_key, {"nama_bisnis": row["nama_gmaps"],
+                          "nama_sapaan": kualitas.nama_sapaan(row["nama_gmaps"]),
+                          "kolom_dikunci": ",".join(sorted(kunci)),
+                          "ai_saran": json.dumps(saran, ensure_ascii=False)})
+    return get(place_key)
+
+
+def kategori_ditolak_bd(minimal=3, maks=15):
+    """
+    Kategori Google Maps yang paling sering ditandai BD "tidak relevan" /
+    "bukan usaha ini" di ruang aktif — dimasukkan ke prompt AI sebagai pelajaran.
+    """
+    with _lock:
+        rows = get_conn().execute(
+            "SELECT kategori, COUNT(*) AS n FROM businesses "
+            "WHERE hasil_kontak IN ('tidak_relevan', 'bukan_usaha') "
+            "AND COALESCE(kategori, '') != '' GROUP BY kategori HAVING n >= ? "
+            "ORDER BY n DESC LIMIT ?", (int(minimal), int(maks))).fetchall()
+    return [(r["kategori"], r["n"]) for r in rows]
+
+
+def laporan_kualitas(kelompok="area_pencarian", batas=60):
+    """
+    Kualitas data per kata kunci pencarian (`area_pencarian`) atau per kategori:
+    jumlah lead, hasil validasi AI, dan umpan balik BD. Dipakai untuk memutuskan
+    kata kunci mana yang layak di-scrape lagi.
+    """
+    if kelompok not in ("area_pencarian", "kategori", "kota"):
+        kelompok = "area_pencarian"
+    buruk = _DAFTAR_BURUK
+    with _lock:
+        rows = get_conn().execute(f"""
+            SELECT COALESCE(NULLIF({kelompok}, ''), '(tanpa)') AS nama,
+                   COUNT(*) AS total,
+                   SUM(CASE WHEN ai_status = 'valid' THEN 1 ELSE 0 END) AS valid,
+                   SUM(CASE WHEN ai_status = 'ragu' THEN 1 ELSE 0 END) AS ragu,
+                   SUM(CASE WHEN ai_status = 'tidak_valid' THEN 1 ELSE 0 END) AS tidak_valid,
+                   SUM(CASE WHEN ai_status IS NULL THEN 1 ELSE 0 END) AS belum,
+                   SUM(CASE WHEN {_SQL_ADA_KONTAK} THEN 1 ELSE 0 END) AS ada_kontak,
+                   SUM(CASE WHEN {_SQL_SUDAH} THEN 1 ELSE 0 END) AS dikontak,
+                   SUM(CASE WHEN hasil_kontak = 'tertarik' THEN 1 ELSE 0 END) AS tertarik,
+                   SUM(CASE WHEN hasil_kontak IN ({buruk}) THEN 1 ELSE 0 END) AS buruk,
+                   SUM(CASE WHEN hasil_kontak = 'tidak_respon' THEN 1 ELSE 0 END) AS tidak_respon
+            FROM businesses WHERE {SQL_AKTIF_DASAR}
+            GROUP BY 1 ORDER BY total DESC LIMIT ?""", (int(batas),)).fetchall()
+    hasil = []
+    for r in rows:
+        d = dict(r)
+        dicek = d["valid"] + d["ragu"] + d["tidak_valid"]
+        d["pct_valid"] = round(100 * d["valid"] / dicek) if dicek else None
+        umpan = d["tertarik"] + d["buruk"] + d["tidak_respon"]
+        d["pct_buruk"] = round(100 * d["buruk"] / umpan) if umpan else None
+        hasil.append(d)
+    return hasil
+
+
+def where_validasi(fn_where, keys=None, f=None, run_id=None):
+    """
+    WHERE (tanpa kata WHERE) kandidat validasi AI: lead terpilih, lead BARU
+    satu run scraping, atau filter halaman Leads lewat `fn_where(f) -> (klausa, args)`
+    milik ruang itu (klausanya diawali " WHERE ").
+    """
+    if keys:
+        keys = [k for k in dict.fromkeys(keys) if k]
+        return f"place_key IN ({','.join('?' * len(keys))})", keys
+    if run_id:
+        return (f"{SQL_AKTIF} AND place_key IN (SELECT place_key FROM run_leads "
+                f"WHERE run_id = ? AND jenis = 'baru')"), [run_id]
+    klausa, args = fn_where(dict(f or {}))
+    return klausa.replace(" WHERE ", "", 1), args

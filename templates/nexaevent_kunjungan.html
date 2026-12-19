@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}Rencana Kunjungan — Nexa Event{% endblock %}
+{% block page_title %}<i class="bi bi-signpost-split me-2" style="color:#c2255c"></i>Rencana Kunjungan Vendor — Nexa Event{% endblock %}
+
+{% block content %}
+{% if galat %}<div class="alert alert-danger">{{ galat }}</div>{% endif %}
+
+<div class="alert alert-light border small mb-3">
+  <strong>Alur:</strong> di <a href="/nexaevent/leads?tab=disetujui">Siap Dihubungi</a> hubungi vendor via WA →
+  vendor pindah ke <a href="/nexaevent/leads?tab=dihubungi">Sudah dihubungi</a> → vendor setuju bertemu → tekan <strong>Set meeting</strong> (tanggal &amp; jam) → vendor otomatis masuk rencana hari itu →
+  buka rencana &amp; tekan <strong>Susun rute optimal</strong> (jam janji dikunci, urutan A→B→C diatur) →
+  hari-H buka rute di Google Maps → tandai <em>Selesai dikunjungi</em> + hasilnya.
+  Vendor lain bisa ditambahkan dari data yang ada, atau <strong>manual</strong> bila belum ada di data.
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-4">
+    <div class="card mb-3">
+      <div class="card-header text-white" style="background:#c2255c"><i class="bi bi-plus-circle me-2"></i>Rencana baru</div>
+      <div class="card-body">
+        <div class="mb-2"><label class="form-label mb-1">Tanggal kunjungan</label>
+          <input type="date" id="rbTanggal" class="form-control form-control-sm" value="{{ hari_ini }}"></div>
+        <div class="mb-2"><label class="form-label mb-1">Nama rencana (opsional)</label>
+          <input id="rbNama" class="form-control form-control-sm" placeholder="mis. Kunjungan MUA & dekor Jaksel"></div>
+        <div class="mb-2"><label class="form-label mb-1">Petugas (nama di pesan WA)</label>
+          <input id="rbPetugas" class="form-control form-control-sm" placeholder="mis. Sinta"></div>
+        <div class="row g-2 mb-2">
+          <div class="col-6"><label class="form-label mb-1">Berangkat</label>
+            <input id="rbMulai" class="form-control form-control-sm" value="{{ atur.jam_mulai }}"></div>
+          <div class="col-6 d-flex align-items-end"><div class="form-check mb-1">
+            <input class="form-check-input" type="checkbox" id="rbKembali">
+            <label class="form-check-label small" for="rbKembali">Kembali ke kantor</label></div></div>
+        </div>
+        {% if not kantor_ok %}
+        <div class="alert alert-warning py-2 small mb-2"><i class="bi bi-exclamation-triangle me-1"></i>Lokasi kantor belum diisi
+          (kartu Pengaturan di bawah). Bisa juga diisi per rencana.</div>
+        {% endif %}
+        <button class="btn btn-sm text-white w-100" style="background:#c2255c" onclick="buatRencana()">
+          <i class="bi bi-calendar-plus me-1"></i>Buat &amp; pilih vendor</button>
+        <div class="form-text" style="font-size:.72rem">Bisa juga dari halaman <a href="/nexaevent/leads?tab=disetujui">Siap Dihubungi</a>:
+          centang vendor → <em>Rencanakan kunjungan</em>.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-gear me-2"></i>Pengaturan kunjungan</div>
+      <div class="card-body small">
+        <div class="mb-2"><label class="form-label mb-1">Nama titik awal</label>
+          <input class="form-control form-control-sm pk" data-k="kantor_label"></div>
+        <div class="mb-2"><label class="form-label mb-1">Lokasi kantor / titik berangkat</label>
+          <input class="form-control form-control-sm pk" data-k="kantor_lokasi" placeholder="tempel link Google Maps atau -6.2088,106.8456">
+          <div class="form-text" style="font-size:.7rem">Buka lokasi kantor di Google Maps → Bagikan → Salin link, tempel di sini.</div></div>
+        <div class="row g-2 mb-2">
+          <div class="col-4"><label class="form-label mb-1">Mulai</label><input class="form-control form-control-sm pk" data-k="jam_mulai"></div>
+          <div class="col-4"><label class="form-label mb-1">Batas selesai</label><input class="form-control form-control-sm pk" data-k="jam_selesai"></div>
+          <div class="col-4"><label class="form-label mb-1">Durasi (mnt)</label><input type="number" class="form-control form-control-sm pk" data-k="durasi_default"></div>
+          <div class="col-6"><label class="form-label mb-1">Kecepatan kota (km/jam)</label><input type="number" class="form-control form-control-sm pk" data-k="kecepatan_kmh"></div>
+          <div class="col-6"><label class="form-label mb-1">Faktor macet</label><input class="form-control form-control-sm pk" data-k="faktor_macet"></div>
+        </div>
+        <div class="form-text mb-2" style="font-size:.7rem">Jarak jalan diambil dari OSRM (gratis, tanpa info macet) lalu dikali faktor macet.
+          Bila OSRM tidak bisa dihubungi, dipakai perkiraan dari kecepatan kota. Navigasi sesungguhnya tetap di Google Maps.</div>
+        <div class="mb-2"><label class="form-label mb-1">WA minta janji</label><textarea class="form-control form-control-sm font-monospace pk" data-k="tpl_janji" rows="5"></textarea></div>
+        <div class="mb-2"><label class="form-label mb-1">WA pengingat H-1</label><textarea class="form-control form-control-sm font-monospace pk" data-k="tpl_ingat" rows="3"></textarea></div>
+        <div class="mb-2"><label class="form-label mb-1">WA "dalam perjalanan"</label><textarea class="form-control form-control-sm font-monospace pk" data-k="tpl_otw" rows="3"></textarea></div>
+        <div class="text-muted mb-2" id="pkPlaceholder" style="font-size:.7rem"></div>
+        <div id="pkGalat" class="text-danger small mb-1"></div>
+        <button class="btn btn-outline-success btn-sm" onclick="simpanPengaturan(this)">Simpan pengaturan</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-8">
+    <div class="card">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-calendar-week me-2"></i>Daftar rencana</div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0">
+          <thead class="table-light"><tr><th>Tanggal</th><th>Rencana</th><th>Petugas</th><th class="text-end">Vendor</th>
+            <th class="text-end">Janji ok</th><th class="text-end">Selesai</th><th>Rute</th><th></th></tr></thead>
+          <tbody>
+            {% for r in rencana %}
+            <tr class="{% if r.tanggal < hari_ini %}text-muted{% endif %}">
+              <td class="text-nowrap">{{ r.hari }}, {{ r.tanggal_teks }}{% if r.tanggal == hari_ini %} <span class="badge bg-danger">hari ini</span>{% endif %}</td>
+              <td class="fw-semibold">{{ r.nama }}</td>
+              <td>{{ r.petugas or '-' }}</td>
+              <td class="text-end">{{ r.jumlah }}</td>
+              <td class="text-end">{{ r.dikonfirmasi or 0 }}</td>
+              <td class="text-end">{{ r.selesai or 0 }}</td>
+              <td class="small text-nowrap">{% if r.ringkasan %}{{ r.ringkasan.mulai }}–{{ r.ringkasan.selesai }} · {{ r.ringkasan.km }} km{% else %}<span class="text-muted">belum disusun</span>{% endif %}</td>
+              <td><a class="btn btn-sm btn-outline-primary py-0" href="/nexaevent/kunjungan/{{ r.id }}">Buka</a></td>
+            </tr>
+            {% else %}
+            <tr><td colspan="8" class="text-center text-muted py-4">Belum ada rencana kunjungan.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+async function kirim(url, body) {
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  return r.json();
+}
+async function buatRencana() {
+  const d = await kirim('/nexaevent/kunjungan/buat', {
+    tanggal: document.getElementById('rbTanggal').value, nama: document.getElementById('rbNama').value,
+    petugas: document.getElementById('rbPetugas').value, jam_mulai: document.getElementById('rbMulai').value,
+    kembali: document.getElementById('rbKembali').checked });
+  if (!d.ok) { alert(d.error); return; }
+  location.href = d.url;
+}
+(async () => {
+  const d = await (await fetch('/nexaevent/kunjungan/pengaturan')).json();
+  document.querySelectorAll('.pk').forEach(el => el.value = d.pengaturan[el.dataset.k] ?? '');
+  document.getElementById('pkPlaceholder').innerHTML = 'Bisa dipakai: ' +
+    Object.entries(d.placeholder).map(([k, v]) => `<code>{${escapeHtml(k)}}</code> ${escapeHtml(v)}`).join(' · ');
+})();
+async function simpanPengaturan(btn) {
+  const body = {};
+  document.querySelectorAll('.pk').forEach(el => body[el.dataset.k] = el.value);
+  const d = await kirim('/nexaevent/kunjungan/pengaturan', body);
+  document.getElementById('pkGalat').textContent = d.ok ? '' : d.error;
+  if (d.ok) { btn.textContent = 'Tersimpan ✓'; setTimeout(() => location.reload(), 700); }
+}
+</script>
+{% endblock %}

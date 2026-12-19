@@ -630,6 +630,7 @@ def _ke_baris(rec, store):
         # penanda ini harga kita ikut menaikkan rata-rata pembandingnya sendiri.
         "is_own": int(bool(store.get("is_own"))),
         "store_id": store.get("id") or "",
+        "kata_kunci": rec.get("kata_kunci") or "",
     }
 
 
@@ -653,13 +654,26 @@ def _simpan_shop_id(store):
         save_stores(stores)
 
 
+def _kunci_sudah(r, store):
+    """Identitas produk untuk dedup antar kata kunci: toko + URL kanonik
+    (aturan yang sama dengan `mp_api.buang_dobel`)."""
+    return (store.get("id") or r.get("store_id") or "",
+            db.mp_url_kunci(r.get("url")) or r.get("product_key") or "")
+
+
 async def _scrape_store(page, store, max_results, cb, base_pct,
                         manual=False, keyword="", berhenti=None, pacer=None,
-                        run_id=None, lex=None, baca_varian=False):
+                        run_id=None, lex=None, baca_varian=False, semua=False,
+                        sudah=None):
     """Panen satu toko lewat mp_api.panen_toko (api → cari → etalase → anchor).
 
     Menggantikan dua fungsi lama yang langsung menembak `_extract_products`
     dengan selector halaman pencarian — penyebab tiga run 0-hasil pada 14 Agustus.
+
+    `sudah` = dict {(store_id, url_kunci): kata_kunci} milik SATU run. Produk
+    yang sudah didapat oleh kata kunci sebelumnya ('rtx') dibuang sebelum baca
+    varian dan sebelum disimpan saat ditemukan lagi oleh kata kunci berikutnya
+    ('5090') — tidak dibaca, disimpan, atau masuk file dua kali.
     """
     nama = store.get("nama") or store.get("username") or "?"
     label = f"Toko '{nama}'"
@@ -670,7 +684,7 @@ async def _scrape_store(page, store, max_results, cb, base_pct,
         rows, sumber, sebab = await mp_api.panen_toko(
             store, page, maks=max_results, keyword=keyword,
             sel=_SEL.get(store["platform"]), cb=cb, berhenti=berhenti,
-            pacer=pacer, lex=lex, run_id=run_id)
+            pacer=pacer, lex=lex, run_id=run_id, semua=semua)
     except Exception as e:
         return [], f"{type(e).__name__}: {e}"
 
@@ -680,6 +694,33 @@ async def _scrape_store(page, store, max_results, cb, base_pct,
         cb(None, f"⚠ {label}: 0 produk — {sebab}", 0)
         db.mp_store_status(store.get("id"), ok=False, error=sebab)
         return [], sebab or "tidak ada produk"
+
+    if sudah is not None:
+        lewat = {}
+        sisa = []
+        for r in rows:
+            k = _kunci_sudah(r, store)
+            if k in sudah:
+                lewat[sudah[k]] = lewat.get(sudah[k], 0) + 1
+            else:
+                sisa.append(r)
+        for kw_lama, n in lewat.items():
+            cb(None, f"  ↳ {n} produk sudah didapat dari kata kunci '{kw_lama}' "
+                     f"— dilewati", 0)
+        if not sisa:
+            db.mp_store_status(store.get("id"), ok=True)
+            cb(None, f"✓ {label}: tidak ada produk baru (semua {len(rows)} sudah "
+                     f"didapat kata kunci sebelumnya)", 0)
+            return [], ""
+        rows = sisa
+        # Dicatat SEBELUM baca varian: kunci yang dibandingkan adalah URL
+        # listing, bentuk yang sama yang dikembalikan panen kata kunci berikutnya.
+        for r in rows:
+            sudah.setdefault(_kunci_sudah(r, store), keyword or "(semua produk)")
+
+    if keyword:
+        for r in rows:
+            r.setdefault("kata_kunci", keyword)
 
     if baca_varian and not (berhenti and berhenti()):
         cb(None, f"{label}: membaca varian {min(len(rows), mp_varian.MAKS_PRODUK)} "
@@ -1072,6 +1113,7 @@ KOLOM_EKSPOR = [
     ("varian", "Kelompok Produk", "Produk", "teks"),
     ("nama_produk", "Nama Produk", "Produk", "teks"),
     ("varian_toko", "Varian", "Produk", "teks"),
+    ("kata_kunci", "Kata Kunci", "Produk", "teks"),
     ("platform", "Platform", "Produk", "teks"),
     ("url", "Link Produk", "Produk", "teks"),
     ("toko", "Toko", "Toko", "teks"),
@@ -1170,7 +1212,8 @@ SHEET_EKSPOR = [
 ]
 
 # Kolom bawaan file hasil panen (sebelum user memilih apa pun).
-_KOLOM_BAWAAN = ["varian", "nama_produk", "varian_toko", "platform", "toko",
+_KOLOM_BAWAAN = ["varian", "nama_produk", "varian_toko", "kata_kunci",
+                 "platform", "toko",
                  "harga", "harga_coret", "harga_sebelumnya", "perubahan",
                  "perubahan_persen", "n_toko", "median_pasar", "vs_median",
                  "rekomendasi_harga", "rating", "terjual", "sumber", "url"]
@@ -1606,6 +1649,26 @@ def _lapor_nol(sebab_per_toko, cb):
     return None
 
 
+# Mode "Semua produk" (max_results = 0): jaring pengaman per toko per kata
+# kunci, bukan target. Paginasi berhenti sendiri saat produk toko habis.
+MAKS_SEMUA = 2000
+
+
+def pecah_kata_kunci(teks):
+    """'rtx, 5090,  RTX' → ['rtx', '5090']. Urutan dipertahankan, tanpa dobel."""
+    if isinstance(teks, (list, tuple)):
+        bagian = list(teks)
+    else:
+        bagian = re.split(r"[,;\n]+", str(teks or ""))
+    keluar, lihat = [], set()
+    for k in bagian:
+        k = re.sub(r"\s+", " ", str(k or "")).strip()
+        if k and k.lower() not in lihat:
+            lihat.add(k.lower())
+            keluar.append(k)
+    return keluar
+
+
 async def _async_main(params, cb, should_stop=None):
     mode = params.get("mode", "produk")
     keyword = str(params.get("keyword", "") or "").strip()
@@ -1614,7 +1677,20 @@ async def _async_main(params, cb, should_stop=None):
     custom_url = str(params.get("custom_url", "") or "").strip()
     custom_sel_harga = params.get("custom_sel_harga", "")
     custom_sel_nama = params.get("custom_sel_nama", "")
-    max_results = int(params.get("max_results", 20))
+    try:
+        max_results = int(params.get("max_results", 20))
+    except (TypeError, ValueError):
+        max_results = 20
+    # 0 = semua produk yang cocok, lintas halaman (hanya mode toko).
+    semua = max_results <= 0 and mode in ("toko", "keyword_toko")
+    if semua:
+        max_results = MAKS_SEMUA
+    elif max_results <= 0:
+        max_results = 20
+    daftar_kw = pecah_kata_kunci(keyword) if mode == "keyword_toko" else (
+        [keyword] if keyword else [])
+    if mode == "keyword_toko":
+        keyword = ", ".join(daftar_kw)
     use_gemini = bool(params.get("use_gemini", False))
     gemini_api_key = str(params.get("gemini_api_key", "") or "").strip()
     headless = bool(params.get("headless", False))
@@ -1653,13 +1729,29 @@ async def _async_main(params, cb, should_stop=None):
         if not selected:
             cb(100, "❌ Tidak ada toko dipilih. Tambah/pilih toko dulu.", 0)
             return None
+        kw_run = daftar_kw if is_kw else [""]
         cb(5, f"Mode {'KEYWORD+TOKO' if is_kw else 'TOKO'}: {len(selected)} toko dipilih"
-              + (f", keyword '{keyword}'" if is_kw else ""), 0)
+              + (f", {len(kw_run)} kata kunci: {keyword}" if is_kw else ""), 0)
+        if semua:
+            cb(5, "Mode SEMUA PRODUK: semua halaman dibaca sampai habis "
+                  f"(maks {MAKS_SEMUA} per toko per kata kunci) — bisa lama "
+                  "untuk banyak toko", 0)
 
         # Satu Pacer dipakai bersama seluruh toko dalam run ini: rem-nya menghitung
         # request kumulatif, jadi memberi tiap toko Pacer sendiri justru menghapus
         # gunanya. Selama ini web app memanggil panen_toko tanpa pacer sama sekali.
-        pacer = mp_session.Pacer()
+        # Anggaran request ikut jumlah pasangan toko × kata kunci; jeda antar-
+        # request dan rem gagal beruntun (yang melindungi akun) tidak berubah.
+        n_pasang = len(selected) * len(kw_run)
+        if semua:
+            maks_req = 120 + 60 * n_pasang
+        elif len(kw_run) > 1:
+            maks_req = 120 + 15 * n_pasang
+        else:
+            maks_req = 120
+        pacer = mp_session.Pacer(maks_req=maks_req)
+        # Dedup antar kata kunci dalam run ini: {(store_id, url_kunci): kata kunci}.
+        sudah = {}
         # Leksikon dibangun SEKALI per run — membacanya dari DB untuk tiap toko
         # hanya memperlambat tanpa mengubah hasil.
         lex = None
@@ -1674,25 +1766,43 @@ async def _async_main(params, cb, should_stop=None):
 
         async with _browser_session(headless, proxy, cb, engine) as page:
             total = len(selected)
+            langkah = 0
+            berhenti_run = False
             for idx, store in enumerate(selected):
-                if should_stop and should_stop():
-                    cb(None, "⏹ Dihentikan user — hasil sementara tetap disimpan.", 0)
+                n_toko_ini = 0
+                for kw in kw_run:
+                    if should_stop and should_stop():
+                        cb(None, "⏹ Dihentikan user — hasil sementara tetap disimpan.", 0)
+                        berhenti_run = True
+                        break
+                    rem = pacer.harus_berhenti()
+                    if rem:
+                        cb(None, f"⏹ Pacer: {rem}", 0)
+                        sebab_per_toko.append(("(rem pacer)", rem))
+                        berhenti_run = True
+                        break
+                    base = 8 + int(langkah / n_pasang * 80)
+                    res, sebab = await _scrape_store(
+                        page, store, max_results, cb, base, manual,
+                        keyword=kw, berhenti=should_stop,
+                        pacer=pacer, run_id=run_id, lex=lex, baca_varian=baca_varian,
+                        semua=semua, sudah=sudah)
+                    langkah += 1
+                    all_results.extend(res)
+                    n_toko_ini += len(res)
+                    if sebab:
+                        nama_s = store.get("nama") or store.get("id")
+                        sebab_per_toko.append(
+                            (f"{nama_s} '{kw}'" if len(kw_run) > 1 else nama_s, sebab))
+                    if len(kw_run) > 1:
+                        cb(8 + int(langkah / n_pasang * 80),
+                           f"  [{store['nama']}] kata kunci '{kw}' selesai "
+                           f"({len(res)} produk baru)", len(all_results))
+                        await _random_delay(2.0, 4.0)
+                if berhenti_run:
                     break
-                rem = pacer.harus_berhenti()
-                if rem:
-                    cb(None, f"⏹ Pacer: {rem}", 0)
-                    sebab_per_toko.append(("(rem pacer)", rem))
-                    break
-                base = 8 + int(idx / total * 80)
-                res, sebab = await _scrape_store(
-                    page, store, max_results, cb, base, manual,
-                    keyword=(keyword if is_kw else ""), berhenti=should_stop,
-                    pacer=pacer, run_id=run_id, lex=lex, baca_varian=baca_varian)
-                all_results.extend(res)
-                if sebab:
-                    sebab_per_toko.append((store.get("nama") or store.get("id"), sebab))
-                cb(8 + int((idx + 1) / total * 80),
-                   f"[{idx + 1}/{total}] Toko '{store['nama']}' selesai ({len(res)} produk)",
+                cb(8 + int(langkah / n_pasang * 80),
+                   f"[{idx + 1}/{total}] Toko '{store['nama']}' selesai ({n_toko_ini} produk)",
                    len(all_results))
                 await _random_delay(3.0, 6.0)
 
@@ -1744,7 +1854,8 @@ async def _async_main(params, cb, should_stop=None):
                f"'Perubahan Harga'", len(all_results))
     berkas = _write_excel(all_results, cb, meta={
         "run_id": run_id, "mode": mode, "keyword": keyword, "metode": metode,
-        "store_ids": store_ids, "baca_varian": baca_varian, "n_toko": n_toko})
+        "store_ids": store_ids, "baca_varian": baca_varian, "n_toko": n_toko,
+        "kata_kunci": daftar_kw, "semua": semua})
     try:
         db.mp_run_finish(run_id, total=len(all_results), filename=berkas or "")
     except Exception:
@@ -1875,3 +1986,189 @@ def gaya_toko(store_id) -> dict:
     gaya = mp_lexicon.ringkas_gaya(judul, terjual)
     return {"ok": True, "store_id": store_id, "gaya": gaya,
             "kalimat": mp_lexicon.kalimat_gaya(gaya)}
+
+
+# ─── Grup toko & saran kata kunci ─────────────────────────────────────────────
+
+def grup_list() -> list:
+    """Daftar grup, dengan id toko yang sudah tidak ada dibuang."""
+    ada = {s.get("id") for s in load_stores()}
+    keluar = []
+    for g in db.mp_grup_list():
+        g["store_ids"] = [i for i in g.get("store_ids") or [] if i in ada]
+        keluar.append(g)
+    return keluar
+
+
+def grup_simpan(nama, store_ids=None, kata_kunci=None, grup_id=None) -> dict:
+    ada = {s.get("id") for s in load_stores()}
+    ids = [i for i in (store_ids or []) if i in ada]
+    return db.mp_grup_simpan(nama, ids, pecah_kata_kunci(kata_kunci or []),
+                             grup_id=grup_id)
+
+
+# Token yang tidak pernah layak jadi kata kunci walau sering muncul di judul.
+_SARAN_BUANG = {
+    "up", "to", "with", "for", "and", "dan", "the", "new", "baru", "original",
+    "ori", "resmi", "garansi", "official", "box", "tray", "fan", "pc", "gaming",
+    "oc", "edition", "series", "seri", "version", "ver", "pro", "plus", "dual",
+    "triple", "white", "black", "putih", "hitam", "x2", "x3", "x4", "3x", "2x",
+    "barang", "ready", "stock", "stok", "promo", "murah", "cuci", "gudang",
+    "ms", "nh", "be", "gt", "sp3", "am4", "am5", "ddr4", "ddr5", "gddr6",
+    "gddr7", "gddr5", "gddr6x", "ii", "iii", "iv", "point", "gold", "spirit",
+}
+# Spesifikasi yang layak jadi kata kunci (RAM/SSD jarang punya kode model).
+_SARAN_SPEK = re.compile(r"^(ddr\d|gen\d|pcie\d|\d+(gb|tb))$")
+_SERI_ANGKA = re.compile(r"^(ryzen|core|i|ultra|athlon|xeon)(\d)$")
+
+
+def _token_seri(tok):
+    """'ryzen5' → 'ryzen', 'i5' tetap 'i5'. None bila bukan calon kata seri."""
+    if not tok or tok in _SARAN_BUANG or tok in mp_api._KATA_KATEGORI:
+        return None
+    m = _SERI_ANGKA.match(tok)
+    if m:
+        return tok if m.group(1) == "i" else m.group(1)
+    if not tok.isalpha() or len(tok) < 2 or len(tok) > 10:
+        return None
+    return tok
+
+
+def _konsep(teks_atau_token):
+    from . import mp_cari
+    tok = (mp_lexicon.normalisasi(teks_atau_token)
+           if isinstance(teks_atau_token, str) else teks_atau_token)
+    return mp_cari._konsep_semua(tok), mp_cari._konsep_kepala(tok)
+
+
+def saran_kata_kunci(nama="", store_ids=None, kata_kunci=None, batas=12) -> dict:
+    """Saran kata kunci untuk sebuah grup, dari data yang SUDAH tersimpan.
+
+    a. Judul produk toko grup yang cocok dengan nama grup (lewat konsep kategori:
+       "VGA" → judul yang dipimpin geforce/rtx/radeon) atau kata kunci yang ada.
+    b. Dari judul itu: kata SERI (token yang langsung diikuti kode model — rtx,
+       rx, i5, ryzen) dan KELUARGA model teratas (5090, 5060). Diurutkan menurut
+       jumlah toko, lalu jumlah produk.
+    c. Belum ada data (toko baru) → kata dari nama etalase yang cocok dengan
+       nama grup ("VGA NVIDIA GEFORCE" → nvidia, geforce).
+    Tidak membuka browser.
+    """
+    from . import mp_cari
+    nama = str(nama or "").strip()
+    kk = pecah_kata_kunci(kata_kunci or [])
+    # Kata yang sudah ada di kolom kata kunci atau di nama grup tidak disarankan.
+    sudah_ada = {k.lower() for k in kk} | set(mp_lexicon.normalisasi(nama))
+    ids = [i for i in (store_ids or []) if i] or None
+
+    produk = db.mp_products_semua(store_ids=ids)
+    # Listing yang sudah dipecah per varian cukup diwakili satu kali.
+    induk = {p.get("parent_key") for p in produk if p.get("parent_key")}
+    produk = [p for p in produk if p.get("product_key") not in induk
+              and not p.get("parent_key")]
+
+    konsep_grup, _ = _konsep(nama) if nama else (set(), None)
+    relevan, lihat = [], set()
+    if konsep_grup:
+        for p in produk:
+            _, kepala = _konsep(p.get("nama_produk") or "")
+            if kepala in konsep_grup:
+                relevan.append(p)
+                lihat.add(p.get("product_key"))
+    if kk or (nama and not konsep_grup):
+        try:
+            lex = mp_lexicon.bangun_dari_db(store_ids=ids)
+        except Exception:
+            lex = mp_lexicon.Lexicon()
+        for q in (kk or [nama]):
+            for p in mp_api.saring_keyword([dict(x) for x in produk], q, lex):
+                if p.get("product_key") not in lihat:
+                    lihat.add(p.get("product_key"))
+                    relevan.append(p)
+    if not relevan and not nama and not kk:
+        relevan = produk
+
+    # PC rakitan / paket menyebut prosesor DAN VGA sekaligus — kalau ikut
+    # dihitung, grup "processor" disarankan 'rtx 5060'.
+    def bundel(p):
+        judul = (p.get("nama_produk") or "").lower()
+        if mp_api._BUNDEL_RE.search(judul):
+            return True
+        tok = mp_lexicon.normalisasi(judul)
+        kel = {mp_lexicon.keluarga(t) for t in tok if mp_lexicon.kelas(t) == "model"}
+        return len(kel - {None}) > 1
+    relevan = [p for p in relevan if not bundel(p)]
+
+    seri_n, seri_toko = {}, {}
+    model_n, model_toko = {}, {}
+    spek_n, spek_toko = {}, {}
+    for p in relevan:
+        tok = mp_lexicon.normalisasi(p.get("nama_produk") or "")
+        toko = p.get("store_id") or "?"
+        dilihat_seri, dilihat_model = set(), set()
+        for t in set(tok):
+            if _SARAN_SPEK.match(t):
+                spek_n[t] = spek_n.get(t, 0) + 1
+                spek_toko.setdefault(t, set()).add(toko)
+        for i in range(len(tok) - 1):
+            if mp_lexicon.kelas(tok[i + 1]) != "model":
+                continue
+            seri = _token_seri(tok[i])
+            if not seri or mp_lexicon.kelas(tok[i]) == "model":
+                continue
+            dilihat_seri.add(seri)
+            m = re.search(r"\d{3,5}", tok[i + 1])
+            # Keluarga hanya dari pasangan seri+model ("rtx 5090"), supaya
+            # nomor acak di judul (kapasitas, kode toko) tidak ikut disarankan.
+            if m and not mp_lexicon._RE_TAHUN.match(m.group(0)):
+                dilihat_model.add(m.group(0))
+        for t in dilihat_seri:
+            seri_n[t] = seri_n.get(t, 0) + 1
+            seri_toko.setdefault(t, set()).add(toko)
+        for t in dilihat_model:
+            model_n[t] = model_n.get(t, 0) + 1
+            model_toko.setdefault(t, set()).add(toko)
+
+    def rangking(n, toko, jenis, min_produk):
+        keluar = []
+        for t, jml in n.items():
+            if jml < min_produk or t.lower() in sudah_ada:
+                continue
+            # Nomor 3 digit (rx 580, ultra 255) sah, tapi bisa juga ukuran
+            # radiator 360/140 — butuh bukti lebih banyak.
+            if jenis == "model" and len(t) == 3 and jml < 3:
+                continue
+            keluar.append({"kata": t, "jenis": jenis, "n_produk": jml,
+                           "n_toko": len(toko[t])})
+        keluar.sort(key=lambda x: (-x["n_toko"], -x["n_produk"], x["kata"]))
+        return keluar[:batas]
+
+    saran_seri = rangking(seri_n, seri_toko, "seri", 2)
+    saran = saran_seri + rangking(model_n, model_toko, "model", 2)
+    if len(saran_seri) < 3:
+        saran += rangking(spek_n, spek_toko, "spek", 3)[:8]
+
+    sumber = "produk"
+    if not saran and nama:
+        # c. Toko baru tanpa produk tersimpan: pakai nama etalasenya.
+        sumber = "etalase"
+        kata_n, kata_toko = {}, {}
+        lex = mp_lexicon.Lexicon()
+        for sid in (ids or [s.get("id") for s in load_stores()]):
+            try:
+                etalase = db.mp_etalase_list(sid)
+            except Exception:
+                etalase = []
+            for e in mp_cari.pilih_etalase(nama, etalase, lex, maks=5):
+                dilihat = set()
+                for t in mp_lexicon.normalisasi(e.get("nama") or ""):
+                    t2 = _token_seri(t)
+                    if t2 and t2 not in konsep_grup and t2 != nama.lower() \
+                            and not mp_cari._BUNDEL_RE.search(t2):
+                        dilihat.add(t2)
+                for t in dilihat:
+                    kata_n[t] = kata_n.get(t, 0) + 1
+                    kata_toko.setdefault(t, set()).add(sid)
+        saran = rangking(kata_n, kata_toko, "etalase", 1)
+
+    return {"ok": True, "nama": nama, "sumber": sumber, "saran": saran,
+            "n_produk_dicek": len(relevan)}

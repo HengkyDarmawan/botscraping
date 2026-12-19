@@ -1,0 +1,631 @@
+{
+ "_catatan": "Pustaka kata kunci untuk menu NEXA EVENT (calon vendor rekanan). Sektor = kategori vendor di scrapers/nexaevent.py. paket_sweep = kombinasi siap pakai Google Maps. threads = ide kata kunci pencarian akun Threads (kota ditambahkan di form).",
+ "sektor": [
+  {
+   "nama": "MUA & Rias Pengantin",
+   "alasan": "Dibutuhkan hampir di setiap acara; banyak MUA freelance dengan portofolio kuat dan rating bagus.",
+   "keywords": [
+    {
+     "k": "MUA",
+     "alasan": "makeup artist umum"
+    },
+    {
+     "k": "Makeup Artist",
+     "alasan": "MUA berbahasa Inggris"
+    },
+    {
+     "k": "MUA Wedding",
+     "alasan": "spesialis rias pengantin"
+    },
+    {
+     "k": "Makeup Pengantin",
+     "alasan": "rias pengantin"
+    },
+    {
+     "k": "Rias Pengantin",
+     "alasan": "perias & paket rias pengantin"
+    },
+    {
+     "k": "Salon Pengantin",
+     "alasan": "salon dengan paket pengantin"
+    },
+    {
+     "k": "MUA Wisuda",
+     "alasan": "rias wisuda & lamaran"
+    },
+    {
+     "k": "Hijab Makeup Artist",
+     "alasan": "MUA hijab do"
+    },
+    {
+     "k": "Bridal Makeup",
+     "alasan": "bridal makeup premium"
+    },
+    {
+     "k": "Tata Rias Pengantin Adat",
+     "alasan": "rias adat (Jawa, Sunda, Minang, dll.)"
+    }
+   ]
+  },
+  {
+   "nama": "Dekorasi",
+   "alasan": "Rekanan inti: pelaminan, backdrop, stage, dekor lamaran & ulang tahun.",
+   "keywords": [
+    {
+     "k": "Dekorasi Pernikahan",
+     "alasan": "dekor wedding & pelaminan"
+    },
+    {
+     "k": "Dekorasi Wedding",
+     "alasan": "dekor wedding (Inggris)"
+    },
+    {
+     "k": "Dekorasi Lamaran",
+     "alasan": "dekor lamaran/engagement"
+    },
+    {
+     "k": "Dekorasi Ulang Tahun",
+     "alasan": "dekor ulang tahun & party"
+    },
+    {
+     "k": "Dekorasi Balon",
+     "alasan": "dekor balon"
+    },
+    {
+     "k": "Pelaminan",
+     "alasan": "penyedia pelaminan"
+    },
+    {
+     "k": "Backdrop Acara",
+     "alasan": "backdrop & photo wall"
+    },
+    {
+     "k": "Dekorasi Event",
+     "alasan": "dekor corporate & event"
+    },
+    {
+     "k": "Wedding Decoration",
+     "alasan": "dekor wedding premium"
+    },
+    {
+     "k": "Dekorasi Tenda Pernikahan",
+     "alasan": "dekor tenda/rumah"
+    }
+   ]
+  },
+  {
+   "nama": "Venue & Gedung",
+   "alasan": "Venue rekanan untuk acara klien; nilai kerja sama besar.",
+   "keywords": [
+    {
+     "k": "Gedung Pernikahan",
+     "alasan": "gedung resepsi"
+    },
+    {
+     "k": "Gedung Serbaguna",
+     "alasan": "gedung untuk berbagai acara"
+    },
+    {
+     "k": "Ballroom",
+     "alasan": "ballroom hotel/gedung"
+    },
+    {
+     "k": "Wedding Venue",
+     "alasan": "venue pernikahan"
+    },
+    {
+     "k": "Venue Acara",
+     "alasan": "venue event umum"
+    },
+    {
+     "k": "Aula",
+     "alasan": "aula yang disewakan"
+    },
+    {
+     "k": "Function Hall",
+     "alasan": "hall acara"
+    },
+    {
+     "k": "Garden Party Venue",
+     "alasan": "venue outdoor/taman"
+    },
+    {
+     "k": "Restoran Private Room",
+     "alasan": "resto dengan ruang acara"
+    },
+    {
+     "k": "Event Space",
+     "alasan": "ruang event modern"
+    },
+    {
+     "k": "Convention Hall",
+     "alasan": "convention/exhibition hall"
+    },
+    {
+     "k": "Rooftop Venue",
+     "alasan": "venue rooftop"
+    },
+    {
+     "k": "Restoran Ruang Acara",
+     "alasan": "resto dengan ruang acara/function room"
+    },
+    {
+     "k": "Cafe untuk Acara",
+     "alasan": "kafe yang menerima acara"
+    },
+    {
+     "k": "Restoran untuk Ulang Tahun",
+     "alasan": "resto paket ulang tahun"
+    },
+    {
+     "k": "Venue Intimate Wedding",
+     "alasan": "venue pernikahan kecil-menengah"
+    },
+    {
+     "k": "Venue Lamaran",
+     "alasan": "venue acara lamaran"
+    },
+    {
+     "k": "Function Room",
+     "alasan": "function room hotel/resto"
+    },
+    {
+     "k": "Meeting Room",
+     "alasan": "ruang meeting disewakan"
+    },
+    {
+     "k": "Restoran Prasmanan Acara",
+     "alasan": "resto prasmanan untuk rombongan"
+    },
+    {
+     "k": "Venue Ulang Tahun",
+     "alasan": "venue pesta ulang tahun"
+    },
+    {
+     "k": "Gedung Pertemuan",
+     "alasan": "gedung pertemuan/balai"
+    },
+    {
+     "k": "Hotel Ballroom",
+     "alasan": "ballroom hotel"
+    },
+    {
+     "k": "Venue Outdoor",
+     "alasan": "venue outdoor/garden"
+    }
+   ]
+  },
+  {
+   "nama": "Wedding Organizer & EO",
+   "alasan": "Mitra saling rujuk: WO/EO lokal sering butuh rekanan & sebaliknya.",
+   "keywords": [
+    {
+     "k": "Wedding Organizer",
+     "alasan": "WO lokal"
+    },
+    {
+     "k": "Event Organizer",
+     "alasan": "EO umum"
+    },
+    {
+     "k": "Wedding Planner",
+     "alasan": "perencana pernikahan"
+    },
+    {
+     "k": "Party Planner",
+     "alasan": "perencana pesta"
+    },
+    {
+     "k": "Event Organizer Corporate",
+     "alasan": "EO acara kantor"
+    },
+    {
+     "k": "Birthday Party Organizer",
+     "alasan": "EO ulang tahun anak"
+    }
+   ]
+  },
+  {
+   "nama": "Catering",
+   "alasan": "Rekanan konsumsi untuk paket acara.",
+   "keywords": [
+    {
+     "k": "Catering Pernikahan",
+     "alasan": "catering wedding"
+    },
+    {
+     "k": "Catering Prasmanan",
+     "alasan": "prasmanan acara"
+    },
+    {
+     "k": "Catering Acara",
+     "alasan": "catering event"
+    },
+    {
+     "k": "Catering Wedding",
+     "alasan": "catering wedding (Inggris)"
+    },
+    {
+     "k": "Nasi Box",
+     "alasan": "nasi box untuk acara kantor"
+    },
+    {
+     "k": "Tumpeng",
+     "alasan": "tumpeng syukuran"
+    }
+   ]
+  },
+  {
+   "nama": "Foto & Video",
+   "alasan": "Rekanan dokumentasi untuk semua jenis acara.",
+   "keywords": [
+    {
+     "k": "Fotografer Pernikahan",
+     "alasan": "foto wedding"
+    },
+    {
+     "k": "Wedding Photography",
+     "alasan": "foto wedding (Inggris)"
+    },
+    {
+     "k": "Videografer Wedding",
+     "alasan": "video wedding"
+    },
+    {
+     "k": "Foto Prewedding",
+     "alasan": "prewedding"
+    },
+    {
+     "k": "Photobooth",
+     "alasan": "photobooth acara"
+    },
+    {
+     "k": "Jasa Dokumentasi Acara",
+     "alasan": "dokumentasi event"
+    },
+    {
+     "k": "Studio Foto",
+     "alasan": "studio foto"
+    }
+   ]
+  },
+  {
+   "nama": "Sound, Lighting & Panggung",
+   "alasan": "Rekanan produksi untuk acara besar & corporate.",
+   "keywords": [
+    {
+     "k": "Sewa Sound System",
+     "alasan": "sound system acara"
+    },
+    {
+     "k": "Rental Sound System",
+     "alasan": "rental sound"
+    },
+    {
+     "k": "Sewa Lighting Panggung",
+     "alasan": "lighting"
+    },
+    {
+     "k": "Sewa LED Screen",
+     "alasan": "LED screen / videotron"
+    },
+    {
+     "k": "Sewa Panggung",
+     "alasan": "rigging & panggung"
+    },
+    {
+     "k": "Multimedia Event",
+     "alasan": "multimedia acara"
+    }
+   ]
+  },
+  {
+   "nama": "Busana & Bridal",
+   "alasan": "Gaun, kebaya, jas, dan butik pengantin rekanan.",
+   "keywords": [
+    {
+     "k": "Bridal",
+     "alasan": "butik bridal"
+    },
+    {
+     "k": "Sewa Gaun Pengantin",
+     "alasan": "sewa gaun"
+    },
+    {
+     "k": "Sewa Kebaya",
+     "alasan": "sewa kebaya"
+    },
+    {
+     "k": "Sewa Jas Pengantin",
+     "alasan": "sewa jas/beskap"
+    },
+    {
+     "k": "Butik Pengantin",
+     "alasan": "butik pengantin"
+    }
+   ]
+  },
+  {
+   "nama": "Bunga & Florist",
+   "alasan": "Bunga dekor, hand bouquet, bunga papan.",
+   "keywords": [
+    {
+     "k": "Florist",
+     "alasan": "toko bunga"
+    },
+    {
+     "k": "Toko Bunga",
+     "alasan": "toko bunga lokal"
+    },
+    {
+     "k": "Hand Bouquet",
+     "alasan": "hand bouquet pengantin"
+    },
+    {
+     "k": "Bunga Papan",
+     "alasan": "bunga papan ucapan"
+    }
+   ]
+  },
+  {
+   "nama": "Rental Tenda & Peralatan",
+   "alasan": "Peralatan acara rumahan & outdoor.",
+   "keywords": [
+    {
+     "k": "Sewa Tenda",
+     "alasan": "tenda acara"
+    },
+    {
+     "k": "Rental Alat Pesta",
+     "alasan": "alat pesta"
+    },
+    {
+     "k": "Sewa Kursi Futura",
+     "alasan": "kursi & meja acara"
+    },
+    {
+     "k": "Sewa Tenda Pernikahan",
+     "alasan": "tenda pernikahan"
+    },
+    {
+     "k": "Sewa Genset",
+     "alasan": "genset acara"
+    },
+    {
+     "k": "Sewa AC Portable",
+     "alasan": "AC portable acara"
+    }
+   ]
+  },
+  {
+   "nama": "MC & Hiburan",
+   "alasan": "MC, band, entertainment, dan hiburan acara.",
+   "keywords": [
+    {
+     "k": "MC Pernikahan",
+     "alasan": "MC wedding"
+    },
+    {
+     "k": "MC Acara",
+     "alasan": "MC event"
+    },
+    {
+     "k": "Band Wedding",
+     "alasan": "band pernikahan"
+    },
+    {
+     "k": "Akustik Wedding",
+     "alasan": "akustik acara"
+    },
+    {
+     "k": "Entertainment Event",
+     "alasan": "hiburan acara"
+    },
+    {
+     "k": "Badut Ulang Tahun",
+     "alasan": "hiburan anak"
+    },
+    {
+     "k": "Organ Tunggal",
+     "alasan": "organ tunggal"
+    }
+   ]
+  },
+  {
+   "nama": "Undangan & Souvenir",
+   "alasan": "Undangan, souvenir, hampers, seserahan.",
+   "keywords": [
+    {
+     "k": "Percetakan Undangan",
+     "alasan": "undangan cetak"
+    },
+    {
+     "k": "Undangan Pernikahan",
+     "alasan": "undangan wedding"
+    },
+    {
+     "k": "Souvenir Pernikahan",
+     "alasan": "souvenir wedding"
+    },
+    {
+     "k": "Hampers",
+     "alasan": "hampers acara"
+    },
+    {
+     "k": "Seserahan",
+     "alasan": "jasa seserahan"
+    },
+    {
+     "k": "Mahar Pernikahan",
+     "alasan": "mahar hias"
+    }
+   ]
+  },
+  {
+   "nama": "Kue & Dessert",
+   "alasan": "Wedding cake & dessert table.",
+   "keywords": [
+    {
+     "k": "Wedding Cake",
+     "alasan": "kue pengantin"
+    },
+    {
+     "k": "Kue Ulang Tahun",
+     "alasan": "kue ultah custom"
+    },
+    {
+     "k": "Dessert Table",
+     "alasan": "dessert table acara"
+    }
+   ]
+  }
+ ],
+ "paket_sweep": [
+  {
+   "nama": "Vendor inti wedding — Jabodetabek",
+   "ket": "MUA, dekor, venue, WO.",
+   "keywords": [
+    "MUA Wedding",
+    "Rias Pengantin",
+    "Dekorasi Pernikahan",
+    "Pelaminan",
+    "Gedung Pernikahan",
+    "Wedding Venue",
+    "Wedding Organizer"
+   ],
+   "wilayah_pintasan": "Jabodetabek"
+  },
+  {
+   "nama": "MUA — kota besar",
+   "ket": "Semua variasi kata kunci MUA.",
+   "keywords": [
+    "MUA",
+    "Makeup Artist",
+    "MUA Wedding",
+    "Makeup Pengantin",
+    "Rias Pengantin",
+    "Hijab Makeup Artist",
+    "Bridal Makeup"
+   ],
+   "wilayah_pintasan": "Kota besar"
+  },
+  {
+   "nama": "Dekorasi — kota besar",
+   "ket": "Dekor wedding, lamaran, ulang tahun, event.",
+   "keywords": [
+    "Dekorasi Pernikahan",
+    "Dekorasi Wedding",
+    "Dekorasi Lamaran",
+    "Dekorasi Ulang Tahun",
+    "Dekorasi Event",
+    "Pelaminan",
+    "Backdrop Acara"
+   ],
+   "wilayah_pintasan": "Kota besar"
+  },
+  {
+   "nama": "Venue — kota besar",
+   "ket": "Gedung, ballroom, venue outdoor, dan resto yang punya ruang acara (filter ketat venue aktif).",
+   "keywords": [
+    "Gedung Pernikahan",
+    "Gedung Serbaguna",
+    "Ballroom",
+    "Wedding Venue",
+    "Venue Intimate Wedding",
+    "Restoran Ruang Acara",
+    "Function Room",
+    "Garden Party Venue",
+    "Event Space"
+   ],
+   "wilayah_pintasan": "Kota besar"
+  },
+  {
+   "nama": "Resto & kafe untuk acara — Jabodetabek",
+   "ket": "Hanya yang punya ruang/kapasitas acara (filter ketat).",
+   "keywords": [
+    "Restoran Ruang Acara",
+    "Cafe untuk Acara",
+    "Restoran untuk Ulang Tahun",
+    "Restoran Private Room",
+    "Venue Lamaran",
+    "Restoran Prasmanan Acara"
+   ],
+   "wilayah_pintasan": "Jabodetabek"
+  },
+  {
+   "nama": "Paket lengkap vendor — Bandung Raya",
+   "ket": "Semua kategori inti.",
+   "keywords": [
+    "MUA Wedding",
+    "Dekorasi Pernikahan",
+    "Gedung Pernikahan",
+    "Wedding Organizer",
+    "Catering Pernikahan",
+    "Fotografer Pernikahan"
+   ],
+   "wilayah_pintasan": "Bandung Raya"
+  },
+  {
+   "nama": "Paket lengkap vendor — Surabaya Raya",
+   "ket": "Semua kategori inti.",
+   "keywords": [
+    "MUA Wedding",
+    "Dekorasi Pernikahan",
+    "Gedung Pernikahan",
+    "Wedding Organizer",
+    "Catering Pernikahan",
+    "Fotografer Pernikahan"
+   ],
+   "wilayah_pintasan": "Gerbangkertosusila"
+  },
+  {
+   "nama": "Produksi acara — Jabodetabek",
+   "ket": "Sound, lighting, LED, panggung, tenda.",
+   "keywords": [
+    "Sewa Sound System",
+    "Sewa Lighting Panggung",
+    "Sewa LED Screen",
+    "Sewa Panggung",
+    "Sewa Tenda",
+    "Rental Alat Pesta"
+   ],
+   "wilayah_pintasan": "Jabodetabek"
+  },
+  {
+   "nama": "Wedding — Bali",
+   "ket": "Destination wedding (Sarbagita).",
+   "keywords": [
+    "Wedding Venue",
+    "Wedding Organizer",
+    "MUA Wedding",
+    "Wedding Decoration",
+    "Wedding Photography"
+   ],
+   "wilayah_pintasan": "Sarbagita (Bali)"
+  }
+ ],
+ "threads": [
+  "MUA",
+  "makeup artist",
+  "MUA wedding",
+  "rias pengantin",
+  "dekorasi pernikahan",
+  "dekor lamaran",
+  "dekorasi ulang tahun",
+  "wedding organizer",
+  "event organizer",
+  "wedding venue",
+  "gedung pernikahan",
+  "catering pernikahan",
+  "fotografer wedding",
+  "videografer wedding",
+  "photobooth",
+  "sewa sound system",
+  "florist",
+  "hand bouquet",
+  "sewa gaun pengantin",
+  "MC pernikahan",
+  "souvenir pernikahan",
+  "wedding cake"
+ ]
+}

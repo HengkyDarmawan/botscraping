@@ -6,6 +6,7 @@
 ?{{ dict(args, hal=hal)|urlencode }}
 {%- endmacro %}
 
+{% import "_ai_macro.html" as aim with context %}
 {% block content %}
 
 {% if masalah_template %}
@@ -102,6 +103,9 @@
           {% endfor %}
         </select>
       </div>
+      <div class="col-6 col-md-2">
+        {{ aim.filter_ai(f.ai) }}
+      </div>
       <div class="col-6 col-md-1">
         <label class="form-label mb-1">Skor min</label>
         <input type="number" name="skor_min" class="form-control form-control-sm" min="0" max="100"
@@ -131,6 +135,8 @@
   </div>
 </div>
 
+{{ aim.progres() }}
+
 {% include "_tab_leads.html" %}
 <div class="card">
   <div class="card-header bg-white d-flex flex-wrap gap-2 justify-content-between align-items-center">
@@ -152,6 +158,7 @@
       <button class="btn btn-danger btn-sm" id="btnProposalMassal" onclick="Proposal.massal()" disabled>
         <i class="bi bi-files me-1"></i>Proposal untuk terpilih (.zip)
       </button>
+      {{ aim.toolbar(tab_aktif) }}
       <button class="btn btn-outline-secondary btn-sm" onclick="Pengaturan.buka()">
         <i class="bi bi-gear me-1"></i>Pengaturan proposal
       </button>
@@ -188,6 +195,11 @@
           <td style="max-width:300px">
             <div class="fw-semibold nama-lead">{{ l.nama_bisnis or '-' }}</div>
             {% if l.place_key.startswith('manual:') %}<span class="badge bg-secondary-subtle text-secondary-emphasis" style="font-size:.62rem">Manual</span>{% endif %}
+            {{ aim.badge(l) }}
+            {% if l.verifikasi == 'disaring' %}
+            <div class="small text-danger" style="font-size:.7rem"><i class="bi bi-funnel"></i> {{ l.alasan_saring or 'Disaring' }}
+              <a href="#" class="ms-1 ai-kembalikan">Kembalikan</a></div>
+            {% endif %}
             {% if l.email_ganda %}<span class="badge bg-warning-subtle text-warning-emphasis" style="font-size:.62rem"
                 title="Email sama dengan: {{ l.email_ganda|join(', ') }}"><i class="bi bi-exclamation-triangle"></i> email sama dengan {{ l.email_ganda|length }} lead</span>{% endif %}
             {% if l.nama_gmaps and l.nama_gmaps != l.nama_bisnis %}
@@ -244,6 +256,7 @@
             <small class="text-muted info-kontak" style="font-size:.68rem">
               {% if l.tanggal_dihubungi %}Dihubungi {{ l.tanggal_dihubungi }}{% if l.kanal_kontak %} ({{ l.kanal_kontak }}){% endif %}{% endif %}
             </small>
+            {{ aim.hasil_kontak(l) }}
           </td>
           <td class="text-nowrap">
             <button class="btn btn-outline-danger btn-sm mb-1 btn-proposal" title="Buat proposal DOCX + PDF">
@@ -261,6 +274,8 @@
             <a href="{{ l.source_url }}" target="_blank" class="btn btn-outline-secondary btn-sm mb-1" title="Buka di Google Maps">
               <i class="bi bi-geo-alt"></i></a>
             {% endif %}
+            <button class="btn btn-outline-primary btn-sm mb-1 btn-ai" title="Hasil & bukti validasi AI">
+              <i class="bi bi-robot"></i></button>
             <button class="btn btn-outline-secondary btn-sm mb-1 btn-edit" title="Edit nama & kontak">
               <i class="bi bi-pencil"></i></button>
             <button class="btn btn-outline-danger btn-sm mb-1 btn-hapus" title="Hapus lead ini">
@@ -529,6 +544,7 @@ function hitungPilih() {
   document.getElementById('jmlPilih').textContent = n;
   document.getElementById('btnProposalMassal').disabled = !n;
   document.querySelectorAll('[data-pin-massal]').forEach(b => b.disabled = !n);
+  document.querySelectorAll('[data-ai-pilih]').forEach(b => b.disabled = !n);
   const bh = document.getElementById('btnHapusPilih');
   bh.disabled = !n;
   bh.innerHTML = `<i class="bi bi-trash me-1"></i>Hapus terpilih${n ? ' (' + n + ')' : ''}`;
@@ -693,10 +709,12 @@ const Hapus = (() => {
 // ─── Pengaturan ─────────────────────────────────────────────────────────────
 const Pengaturan = (() => {
   const PETA = { atJabatan: 'jabatan', atSla: 'sla', atKota: 'kota_surat', atPola: 'pola_nomor', atFu1: 'fu1_hari', atFu2: 'fu2_hari', atKategori: 'kategori_dikecualikan' };
+  const SAKELAR = {};
   let modal = null;
   async function buka() {
     const d = await (await fetch('/komponen/pengaturan')).json();
     Object.entries(PETA).forEach(([id, k]) => document.getElementById(id).value = d[k] || '');
+    Object.entries(SAKELAR).forEach(([id, k]) => document.getElementById(id).checked = String(d[k]) === '1');
     document.getElementById('atGalat').textContent = '';
     contoh();
     modal = modal || new bootstrap.Modal(document.getElementById('pengaturanModal'));
@@ -716,6 +734,7 @@ const Pengaturan = (() => {
   async function simpan() {
     const body = {};
     Object.entries(PETA).forEach(([id, k]) => body[k] = document.getElementById(id).value);
+    Object.entries(SAKELAR).forEach(([id, k]) => body[k] = document.getElementById(id).checked ? '1' : '0');
     const d = await (await fetch('/komponen/pengaturan', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
     })).json();
@@ -798,4 +817,5 @@ const FormLead = (() => {
   return { tambah, edit };
 })();
 </script>
+{% include "_ai_validasi.html" %}
 {% endblock %}

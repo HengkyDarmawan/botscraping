@@ -287,6 +287,12 @@ KOLOM_EXPORT = [
     ("proposal_nomor", "No. Proposal", "CRM"),
     ("catatan", "Catatan", "CRM"),
     ("first_seen_at", "Pertama Ditemukan", "CRM"),
+    ("ai_status", "Status AI", "Validasi AI"),
+    ("ai_skor", "Skor Keaktifan AI", "Validasi AI"),
+    ("ai_alasan", "Alasan AI", "Validasi AI"),
+    ("ai_pembuka", "Catatan Pembuka AI", "Validasi AI"),
+    ("hasil_kontak", "Hasil Kontak (BD)", "Validasi AI"),
+    ("ai_tanggal", "Tanggal Validasi AI", "Validasi AI"),
 ]
 
 PRESET_EXPORT = {
@@ -296,6 +302,23 @@ PRESET_EXPORT = {
                "website_utama", "instagram", "tokopedia", "shopee", "alamat", "kota"],
     "lengkap": [k for k, _, _ in KOLOM_EXPORT],
 }
+
+# ─── Validasi AI (scrapers/validasi_ai.py) ────────────────────────────────────
+# Kolom hasil validasi AI. Ditambahkan ke businesses lewat db._pastikan_kolom
+# (SEMUA ruang — validasi AI dipakai keempat menu) dan masuk db.KOLOM_MILIK_USER supaya scraping ulang
+# tidak menimpanya.
+KOLOM_AI = {
+    "ai_status":  "TEXT",     # valid | ragu | tidak_valid (NULL = belum dicek)
+    "ai_skor":    "INTEGER",  # 0-100 seberapa aktif usahanya menurut bukti
+    "ai_alasan":  "TEXT",
+    "ai_bukti":   "TEXT",     # JSON ringkas hasil cek website/IG/FB/marketplace
+    "ai_saran":   "TEXT",     # JSON saran pembersihan (nama_bersih, segmen, ...)
+    "ai_tanggal": "TEXT",
+    "ai_versi":   "INTEGER",  # validasi_ai.VERSI saat dicek
+    "ai_pembuka": "TEXT",     # catatan pembuka untuk BD: kenapa potensial + apa ditawarkan
+}
+AI_STATUS_LABEL = {"valid": "Valid", "ragu": "Ragu", "tidak_valid": "Tidak valid"}
+
 
 # ─── Status CRM ───────────────────────────────────────────────────────────────
 

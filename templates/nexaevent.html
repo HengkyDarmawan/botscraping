@@ -1,0 +1,693 @@
+{% extends "base.html" %}
+{% block title %}Scraper Vendor — Nexa Event{% endblock %}
+{% block page_title %}<i class="bi bi-stars me-2" style="color:#c2255c"></i>Scraper Vendor Acara — Nexa Event{% endblock %}
+
+{% block content %}
+
+<div id="bannerTerputus" class="alert alert-warning d-none align-items-center mb-4">
+  <i class="bi bi-exclamation-triangle-fill fs-4 me-3"></i>
+  <div class="flex-grow-1">
+    <div class="fw-bold">Run terakhir terputus</div>
+    <div id="terputusInfo" style="font-size:.85rem"></div>
+  </div>
+  <div class="text-nowrap">
+    <button class="btn btn-warning btn-sm fw-bold" onclick="lanjutkanRun()">
+      <i class="bi bi-play-fill"></i> Lanjutkan run
+    </button>
+    <a id="btnLeadsRun" class="btn btn-outline-secondary btn-sm ms-1" href="#">
+      <i class="bi bi-list-ul"></i> Lihat leadnya
+    </a>
+    <button class="btn btn-link btn-sm text-muted ms-1" onclick="tutupBannerTerputus()">Tutup</button>
+  </div>
+</div>
+
+<div class="row g-3 mb-4">
+  {% for label, nilai, warna, link in [
+      ('Vendor tersimpan (Maps ' ~ stats.maps ~ ' · Threads ' ~ stats.threads ~ ')', stats.total, '#c2255c', '/nexaevent/leads'),
+      ('Perlu direview', stats.perlu_review, '#f59f00', '/nexaevent/leads?tab=review'),
+      ('Disetujui, siap dihubungi', stats.siap_kontak, '#2b8a3e', '/nexaevent/leads?tab=disetujui'),
+      ('Bintang ≥ 4.5 di Maps', stats.bintang_45, '#1971c2', '/nexaevent/leads?bintang=4.5&urut=bintang')] %}
+  <div class="col-6 col-lg-3">
+    <a href="{{ link }}" class="text-decoration-none text-reset">
+      <div class="stat-card" style="border-left-color: {{ warna }}">
+        <div class="stat-num">{{ nilai }}</div>
+        <div class="stat-label">{{ label }}</div>
+      </div>
+    </a>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-5">
+    <div class="card">
+      <div class="card-header text-white pb-0" style="background:#c2255c">
+        <div class="mb-2"><i class="bi bi-sliders me-2"></i>Konfigurasi Pencarian</div>
+        <ul class="nav nav-tabs border-0" id="tabSumber">
+          <li class="nav-item"><a class="nav-link active text-dark fw-semibold" href="#" data-sumber="maps">
+            <i class="bi bi-geo-alt-fill text-primary"></i> Google Maps</a></li>
+          <li class="nav-item"><a class="nav-link text-white" href="#" data-sumber="threads">
+            <i class="bi bi-threads"></i> Threads</a></li>
+        </ul>
+      </div>
+      <div class="card-body">
+      <div id="paneMaps">
+
+        <div class="alert alert-info py-2 px-3" style="font-size:.78rem">
+          <i class="bi bi-database me-1"></i>Hasil Maps &amp; Threads masuk ke satu database
+          (<code>data/nexaevent.db</code>), terpisah dari menu lain. Setiap vendor
+          <strong>wajib direview</strong> (bintang, ulasan, followers, bio) sebelum bisa dihubungi.
+        </div>
+
+        <div class="card border-success mb-3">
+          <div class="card-body py-2 px-3">
+            <label class="form-label fw-semibold mb-1" for="paketSweep">
+              <i class="bi bi-lightning-charge-fill text-warning me-1"></i>Paket sweep siap pakai (untuk BD)
+            </label>
+            <div class="input-group input-group-sm">
+              <select id="paketSweep" class="form-select" onchange="infoPaket()">
+                <option value="">Pilih paket — kata kunci &amp; wilayah terisi otomatis…</option>
+                {% for p in paket_sweep %}<option value="{{ loop.index0 }}">{{ p.nama }}</option>{% endfor %}
+              </select>
+              <button class="btn btn-success" type="button" onclick="terapkanPaket()">Terapkan</button>
+            </div>
+            <div id="infoPaket" class="form-text" style="font-size:.72rem">
+              Atau susun sendiri di bawah. Duplikat antar kata kunci &amp; antar run otomatis dilewati.
+            </div>
+          </div>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label">Target Pencarian <span class="text-danger">*</span></label>
+          <div id="targetList">
+            <div class="target-row mb-2">
+              <div class="wp-label">Jenis vendor</div>
+              <div class="jenis-host mb-2" data-sumber="/api/keywords-nexaevent"></div>
+              <div class="wp-label">Wilayah</div>
+              <div class="wilayah-host"></div>
+              <div class="text-end mt-2">
+                <button class="btn btn-outline-danger btn-sm" onclick="removeTarget(this)">
+                  <i class="bi bi-trash"></i> Hapus baris
+                </button>
+              </div>
+            </div>
+          </div>
+          <button class="btn btn-outline-info btn-sm mt-1" onclick="addTarget()">
+            <i class="bi bi-plus-circle me-1"></i>Tambah Baris Target
+          </button>
+          <div class="form-text">
+            Setiap <strong>jenis bisnis</strong> dicari di <strong>setiap wilayah</strong>.
+            Buka "Pintasan lainnya" untuk memilih satu segmen sekaligus (mis. semua
+            MUA &amp; Rias Pengantin, atau semua Dekorasi).
+          </div>
+        </div>
+
+        <div class="row g-2 mb-3">
+          <div class="col-6">
+            <label class="form-label">Lead aktif / pencarian</label>
+            <input type="number" id="maxResults" class="form-control" value="20" min="1" max="120"
+                   oninput="hitungEstimasi()">
+            <div class="form-text" style="font-size:.72rem">
+              Jumlah lead yang lolos semua syarat. Listing yang ternyata tutup atau
+              tanpa kontak tidak ikut dihitung.
+            </div>
+          </div>
+          <div class="col-6">
+            <label class="form-label">Radius (km)</label>
+            <input type="number" id="radiusKm" class="form-control" value="0" min="0" step="1">
+            <div class="form-text" style="font-size:.72rem">0 = biarkan Google menentukan.</div>
+          </div>
+        </div>
+
+        <div class="card bg-warning-subtle border-0 mb-3">
+          <div class="card-body py-2 px-3">
+            <div class="row g-2 align-items-end">
+              <div class="col-7">
+                <label class="form-label mb-1 fw-semibold" for="bintangMin">⭐ Bintang minimal Google Maps</label>
+                <select id="bintangMin" class="form-select form-select-sm">
+                  <option value="0" selected>Semua (bintang tetap ditampilkan untuk review)</option>
+                  <option value="3.5">≥ 3.5 ★★★★</option>
+                  <option value="4">≥ 4.0 ★★★★</option>
+                  <option value="4.5">≥ 4.5 ★★★★★</option>
+                  <option value="4.8">≥ 4.8 ★★★★★</option>
+                </select>
+              </div>
+              <div class="col-5">
+                <label class="form-label mb-1 fw-semibold" for="ulasanMin">Ulasan minimal</label>
+                <input type="number" id="ulasanMin" class="form-control form-control-sm" value="0" min="0">
+              </div>
+            </div>
+            <div class="form-text" style="font-size:.72rem">Vendor tanpa bintang/ulasan yang tidak terbaca
+              tetap diambil (tidak dibuang hanya karena datanya kosong). Di halaman Review, bintang &amp;
+              jumlah ulasan tampil besar dan bisa disaring lagi.</div>
+          </div>
+        </div>
+
+        <div class="card border-danger-subtle mb-3">
+          <div class="card-body py-2 px-3">
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="venueKetat" {% if atur.venue_ketat == '1' %}checked{% endif %}>
+              <label class="form-check-label fw-semibold" for="venueKetat">🏛 Filter ketat venue (disarankan)</label>
+            </div>
+            <ul class="mb-1 ps-4 mt-1" style="font-size:.74rem">
+              <li>Jaringan kafe/gerai (Tomoro, Kopi Kenangan, Janji Jiwa, Fore, Starbucks, KFC, ...) &amp;
+                kios minuman <strong>tidak dibuka sama sekali</strong>.</li>
+              <li>Kafe/resto/hotel dinilai dari bukti di Google Maps &amp; website: ruang privat/VIP,
+                function/meeting room, paket acara, sewa tempat, kapasitas, rooftop/garden, ulasan yang menyebut acara.</li>
+              <li>Hasilnya <span class="badge bg-success">Layak</span> / <span class="badge bg-warning text-dark">Perlu dicek</span> /
+                <span class="badge bg-secondary">Tidak layak</span>. Yang tidak layak disembunyikan dari antrean review
+                (tetap bisa dilihat &amp; dikembalikan).</li>
+            </ul>
+            <div class="d-flex align-items-center gap-2" style="font-size:.8rem">
+              <label for="kapasitasMin" class="text-nowrap">Kapasitas minimal acara</label>
+              <div class="input-group input-group-sm" style="width:130px">
+                <input type="number" id="kapasitasMin" class="form-control" min="10" value="{{ atur.kapasitas_min or 30 }}">
+                <span class="input-group-text">orang</span>
+              </div>
+            </div>
+            <div class="form-text" style="font-size:.7rem">Venue yang kapasitasnya tertulis di bawah angka ini dianggap tidak layak.
+              Daftar jaringan bisa diubah di Pengaturan pesan (halaman Review). Biarkan "Buka website tiap vendor" menyala
+              supaya bukti dari website ikut terbaca.</div>
+          </div>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label mb-1">Kontak yang wajib ada</label>
+          <select id="modeKontak" class="form-select form-select-sm" onchange="infoKontak()">
+            <option value="wa_atau_email" selected>WhatsApp ATAU email (disarankan)</option>
+            <option value="wa">WhatsApp wajib</option>
+            <option value="email">Email wajib</option>
+            <option value="wa_dan_email">WhatsApp DAN email</option>
+            <option value="telepon">Telepon apa saja (termasuk kantor)</option>
+            <option value="bebas">Bebas, jangan disaring</option>
+          </select>
+          <div id="infoKontak" class="form-text" style="font-size:.72rem"></div>
+        </div>
+
+        <div class="card bg-light border-0 mb-3">
+          <div class="card-body py-3">
+            <h6 class="fw-bold mb-2" style="font-size:.85rem">
+              <i class="bi bi-funnel me-1 text-info"></i>Disaring saat scraping
+            </h6>
+            <ul class="mb-2 ps-3" style="font-size:.78rem">
+              <li><strong>Tutup permanen / sementara</strong> dilewati, termasuk yang pemiliknya
+                sendiri menulis "sudah tutup" di balasan ulasan.</li>
+              <li>Bisnis tanpa kontak yang diminta tidak dijadikan lead.</li>
+              <li>Kategori yang jelas bukan vendor acara (sekolah, masjid, bengkel, bank, ...) dilewati, kecuali
+                namanya jelas vendor (mis. "Masjid X Gedung Pernikahan").</li>
+              <li>Setelah run, vendor yang sama di Maps &amp; Threads (nomor WA / IG / email sama) ditandai
+                <strong>duplikat</strong> supaya tidak dihubungi dua kali.</li>
+              <li>Bisnis yang sudah pernah dilewati tidak dibuka lagi (tutup: 6 bulan, kontak: 30 hari, email ganda: 6 bulan).</li>
+            </ul>
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="enrichWebsite" checked
+                     onchange="infoKontak(); hitungEstimasi()">
+              <label class="form-check-label" for="enrichWebsite">
+                Buka website tiap vendor (panen email, WA, Instagram, TikTok)
+              </label>
+            </div>
+            <div class="form-text ps-4" style="font-size:.72rem">
+              Banyak vendor hanya mencantumkan nomor kantor di Maps, tapi nomor WA &amp; email ada di website
+              atau link-in-bio-nya.
+            </div>
+            <div class="form-check form-switch mt-2">
+              <input class="form-check-input" type="checkbox" id="lewatiEmailGanda" checked>
+              <label class="form-check-label" for="lewatiEmailGanda">
+                Lewati bisnis yang emailnya sudah ada di daftar vendor
+              </label>
+            </div>
+            <div class="form-text ps-4" style="font-size:.72rem">
+              Cabang vendor yang sama biasanya memakai satu email, jadi cukup satu ajakan.
+            </div>
+            <hr class="my-2">
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="dedupEnabled" checked>
+              <label class="form-check-label" for="dedupEnabled">
+                Lewati vendor yang sudah ada di database Nexa Event
+              </label>
+            </div>
+            <div class="d-flex align-items-center gap-2 ps-4 mt-1">
+              <small>Masa tenggang</small>
+              <div class="input-group input-group-sm" style="width:120px">
+                <input type="number" id="dedupBulan" class="form-control" value="6" min="1" max="36">
+                <span class="input-group-text">bulan</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="mb-3">
+          <a class="text-decoration-none small text-muted" data-bs-toggle="collapse" href="#lanjutan">
+            <i class="bi bi-gear me-1"></i>Pengaturan lanjutan
+          </a>
+          <div class="collapse mt-2" id="lanjutan">
+            <div class="row g-2 mb-2">
+              <div class="col-6">
+                <label class="form-label">Listing dibuka sekaligus</label>
+                <input type="number" id="listingKonkuren" class="form-control form-control-sm" value="0" min="0" max="12"
+                       oninput="hitungEstimasi()">
+                <div class="form-text" style="font-size:.7rem">0 = otomatis</div>
+              </div>
+              <div class="col-6">
+                <label class="form-label">Format file run</label>
+                <select id="outputFormat" class="form-select form-select-sm">
+                  <option value="excel" selected>Excel (.xlsx)</option>
+                  <option value="csv">CSV (.csv)</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="sertakanTutup">
+              <label class="form-check-label" for="sertakanTutup">Sertakan bisnis yang tutup (tidak disarankan)</label>
+            </div>
+            <div class="form-check form-switch">
+              <input class="form-check-input" type="checkbox" id="headlessMode" checked>
+              <label class="form-check-label" for="headlessMode">Mode headless (browser tersembunyi)</label>
+            </div>
+            <hr class="my-2">
+            <div class="form-check form-switch mb-2">
+              <input class="form-check-input" type="checkbox" id="useProxy" onchange="hitungEstimasi()">
+              <label class="form-check-label" for="useProxy">Proxy Apify</label>
+            </div>
+            <div class="input-group input-group-sm mb-1">
+              <input type="password" id="apifyToken" class="form-control font-monospace" placeholder="apify_api_...">
+              <button class="btn btn-outline-secondary" type="button" onclick="cekProxy(this)">
+                <i class="bi bi-plug-fill"></i> Tes
+              </button>
+            </div>
+            <div id="proxyStatus" class="mb-2"></div>
+            <div class="row g-1">
+              <div class="col">
+                <select id="apifyGroup" class="form-select form-select-sm">
+                  <option value="RESIDENTIAL" selected>RESIDENTIAL</option>
+                  <option value="DATACENTER">DATACENTER</option>
+                </select>
+              </div>
+              <div class="col">
+                <input type="text" id="apifyCountry" class="form-control form-control-sm" value="ID">
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </div><!-- /paneMaps -->
+
+      <div id="paneThreads" class="d-none">
+        <div class="alert alert-dark py-2 px-3" style="font-size:.78rem">
+          <i class="bi bi-threads me-1"></i>Mencari <strong>akun</strong> vendor di Threads: nama, bio,
+          followers, link di bio, dan WA/email yang tertulis di bio atau link-in-bio. Hanya akun yang nama/bio-nya
+          jelas vendor acara yang disimpan. Threads tidak punya bintang; ukuran reputasinya <strong>followers</strong>.
+        </div>
+
+        <div class="card border-dark mb-3">
+          <div class="card-body py-2 px-3 d-flex align-items-center gap-2">
+            <div class="flex-grow-1 small">
+              <div class="fw-semibold"><i class="bi bi-key me-1"></i>Login Threads (sekali saja)</div>
+              {% if login_threads.ada_profil %}
+              <span class="text-success"><i class="bi bi-check-circle"></i> Profil browser Threads sudah ada.</span>
+              Bila pencarian meminta login lagi, tekan tombol ini.
+              {% else %}
+              <span class="text-danger">Belum pernah login.</span> Pencarian Threads umumnya butuh login.
+              {% endif %}
+              <div class="text-muted" style="font-size:.7rem">Jendela browser terbuka di komputer ini; masuk lewat akun
+                Instagram. Pakai <strong>akun khusus kerja</strong>, bukan akun pribadi. Password tidak disimpan aplikasi.</div>
+            </div>
+            <button class="btn btn-dark btn-sm text-nowrap" type="button" onclick="loginThreads()">
+              <i class="bi bi-box-arrow-in-right me-1"></i>Login Threads</button>
+          </div>
+        </div>
+
+        <div class="mb-3">
+          <label class="form-label">Kata kunci Threads <span class="text-danger">*</span></label>
+          <textarea id="thKata" class="form-control form-control-sm" rows="3"
+                    placeholder="Satu per baris, mis.&#10;MUA wedding&#10;dekorasi pernikahan"></textarea>
+          <div class="d-flex flex-wrap gap-1 mt-1">
+            {% for k in kata_threads %}<button type="button" class="btn btn-outline-secondary btn-sm py-0 th-saran"
+              style="font-size:.7rem">+ {{ k }}</button>{% endfor %}
+          </div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label">Kota (opsional, digabung dengan tiap kata kunci)</label>
+          <input id="thKota" class="form-control form-control-sm" placeholder="mis. Jakarta, Bandung, Surabaya">
+          <div class="form-text" style="font-size:.72rem">Pisahkan dengan koma. Kosong = tanpa kota.
+            Setiap kata kunci × kota = satu pencarian.</div>
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-4">
+            <label class="form-label">Vendor / pencarian</label>
+            <input type="number" id="thMaks" class="form-control form-control-sm" value="15" min="1" max="100">
+          </div>
+          <div class="col-4">
+            <label class="form-label">Followers min.</label>
+            <input type="number" id="thFollowers" class="form-control form-control-sm" value="300" min="0">
+          </div>
+          <div class="col-4">
+            <label class="form-label">Format file</label>
+            <select id="thFormat" class="form-select form-select-sm">
+              <option value="excel">Excel</option><option value="csv">CSV</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-check form-switch">
+          <input class="form-check-input" type="checkbox" id="thWajibKontak" checked>
+          <label class="form-check-label" for="thWajibKontak">Hanya simpan yang punya WA atau email</label>
+        </div>
+        <div class="form-text ps-4 mb-2" style="font-size:.72rem">Matikan bila ingin juga menyimpan vendor yang
+          hanya bisa di-DM (template DM tersedia di halaman Review).</div>
+        <div class="form-check form-switch">
+          <input class="form-check-input" type="checkbox" id="thWeb" checked>
+          <label class="form-check-label" for="thWeb">Buka link di bio (Linktree/website) untuk cari WA &amp; email</label>
+        </div>
+        <div class="form-check form-switch">
+          <input class="form-check-input" type="checkbox" id="thDedup" checked>
+          <label class="form-check-label" for="thDedup">Lewati akun yang sudah tersimpan</label>
+        </div>
+        <div class="form-check form-switch mb-3">
+          <input class="form-check-input" type="checkbox" id="thHeadless">
+          <label class="form-check-label" for="thHeadless">Sembunyikan browser (headless)</label>
+        </div>
+        <div class="alert alert-light border py-2 px-3" style="font-size:.72rem">
+          <i class="bi bi-shield-exclamation me-1 text-warning"></i>Kecepatan sengaja pelan (±5-10 detik per
+          profil, istirahat tiap 25 profil, maks. 300 profil per run) supaya akun tidak dibatasi Threads.
+          Perkiraan: <strong id="thEstimasi">-</strong>.
+        </div>
+      </div><!-- /paneThreads -->
+
+        <div id="estimasi" class="text-center text-muted mb-2" style="font-size:.8rem"></div>
+        <button id="runBtn" class="btn btn-scrape w-100" onclick="jalankan()">
+          <i class="bi bi-play-fill me-2"></i>Mulai Scraping
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+        <span><i class="bi bi-activity me-2"></i>Progress</span>
+        <div class="d-flex align-items-center gap-3">
+          <span>Ditemukan: <strong id="foundCount">0</strong> leads</span>
+          <span id="statusBadge" class="badge bg-secondary">Menunggu</span>
+        </div>
+      </div>
+      <div class="card-body">
+        <div class="progress mb-3" style="height:14px">
+          <div id="progressBar" class="progress-bar progress-bar-striped progress-bar-animated" style="width:0%">0%</div>
+        </div>
+        <div class="log-console" id="scrapeLog">
+          <div class="text-muted">Pilih jenis bisnis dan wilayah, lalu tekan "Mulai Scraping"...</div>
+        </div>
+        <div class="mt-3 d-flex gap-2">
+          <a id="downloadBtn" href="#" class="btn btn-success d-none flex-grow-1">
+            <i class="bi bi-download me-2"></i>Download File Run
+          </a>
+          <a href="/nexaevent/leads?tab=review" class="btn btn-outline-warning flex-grow-1">
+            <i class="bi bi-clipboard-check me-2"></i>Buka Review Vendor
+          </a>
+          <button id="stopBtn" class="btn btn-danger d-none flex-grow-1" onclick="stopJob()">
+            <i class="bi bi-stop-fill me-2"></i>Stop
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card mt-3">
+      <div class="card-body">
+        <h6 class="fw-bold"><i class="bi bi-info-circle me-2" style="color:#c2255c"></i>Vendor tersimpan per kategori</h6>
+        {% if per_kategori %}
+        <table class="table table-sm mb-2" style="font-size:.8rem">
+          <thead><tr><th>Kategori</th><th class="text-end">Total</th><th class="text-end">Perlu review</th><th class="text-end">Disetujui</th></tr></thead>
+          <tbody>{% for k in per_kategori %}<tr>
+            <td><a class="text-decoration-none" href="/nexaevent/leads?segmen={{ k.k|urlencode }}">{{ k.k }}</a></td>
+            <td class="text-end">{{ k.n }}</td><td class="text-end">{{ k.belum }}</td><td class="text-end">{{ k.ok }}</td></tr>{% endfor %}
+          </tbody>
+        </table>
+        {% else %}<div class="text-muted small mb-2">Belum ada vendor.</div>{% endif %}
+        <div class="row g-1" style="font-size:.78rem">
+          {% for item in ['⭐ Bintang & jumlah ulasan Google Maps', '👥 Followers, bio & centang biru Threads',
+                          '📱 WhatsApp, email, Instagram, TikTok, website', '🏷 Kategori vendor otomatis (MUA, dekor, venue, ...)',
+                          '🔁 Tanda duplikat Maps ↔ Threads', '✅ Status review sebelum kontak'] %}
+          <div class="col-6 text-muted">{{ item }}</div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="/static/js/wilayah-picker.js"></script>
+<script>
+const pickers = [];
+
+function pasangPicker(row) {
+  const hostWilayah = row.querySelector('.wilayah-host');
+  const hostJenis = row.querySelector('.jenis-host');
+  const wilayah = new WilayahPicker(hostWilayah);
+  const jenis = new KeywordPicker(hostJenis);
+  hostWilayah.addEventListener('wilayah-berubah', hitungEstimasi);
+  hostJenis.addEventListener('wilayah-berubah', hitungEstimasi);
+  pickers.push({ row, picker: wilayah, jenis });
+}
+
+function addTarget() {
+  const div = document.createElement('div');
+  div.className = 'target-row mb-2';
+  div.innerHTML = `
+    <div class="wp-label">Jenis vendor</div>
+    <div class="jenis-host mb-2" data-sumber="/api/keywords-nexaevent"></div>
+    <div class="wp-label">Wilayah</div>
+    <div class="wilayah-host"></div>
+    <div class="text-end mt-2">
+      <button class="btn btn-outline-danger btn-sm" onclick="removeTarget(this)">
+        <i class="bi bi-trash"></i> Hapus baris
+      </button>
+    </div>`;
+  document.getElementById('targetList').appendChild(div);
+  pasangPicker(div);
+  hitungEstimasi();
+}
+
+function removeTarget(btn) {
+  if (document.querySelectorAll('.target-row').length <= 1) return;
+  const row = btn.closest('.target-row');
+  const i = pickers.findIndex(p => p.row === row);
+  if (i >= 0) pickers.splice(i, 1);
+  row.remove();
+  hitungEstimasi();
+}
+
+function kumpulkanTargets() {
+  const targets = [];
+  pickers.forEach(({ picker, jenis }) => {
+    jenis.nilai().forEach(j => {
+      picker.nilai().forEach(w => targets.push({ jenis: j, area: w.area, coords: w.coords }));
+    });
+  });
+  return targets;
+}
+
+function hitungEstimasi() {
+  const n = kumpulkanTargets().length;
+  const max = parseInt(document.getElementById('maxResults').value) || 0;
+  const diminta = parseInt(document.getElementById('listingKonkuren').value) || 0;
+  const konkuren = diminta > 0 ? diminta : (document.getElementById('useProxy').checked ? 8 : 5);
+  const el = document.getElementById('estimasi');
+  if (!n || !max) { el.textContent = ''; return; }
+  // Listing cadangan dibuka bila perlu untuk menutup yang ternyata tutup / tanpa kontak.
+  let detik = (n * max * 1.5 * 3.5) / konkuren + n * 25;
+  if (document.getElementById('enrichWebsite').checked) detik *= 1.3;
+  const menit = Math.round(detik / 60);
+  el.innerHTML = `<i class="bi bi-clock me-1"></i>${n} pencarian × ${max} lead — perkiraan
+    <strong>${menit < 1 ? '<1' : (menit > 90 ? (menit / 60).toFixed(1) + ' jam' : menit + ' menit')}</strong>`;
+  if (n > 200 || menit > 180) {
+    el.innerHTML += `<div class="text-danger mt-1" style="font-size:.72rem">
+      <i class="bi bi-exclamation-triangle me-1"></i>Run besar — pecah jadi beberapa run.</div>`;
+  }
+}
+
+function infoKontak() {
+  const mode = document.getElementById('modeKontak').value;
+  const enrich = document.getElementById('enrichWebsite').checked;
+  const el = document.getElementById('infoKontak');
+  const butuhEmail = ['email', 'wa_dan_email'].includes(mode);
+  if (butuhEmail && !enrich) {
+    el.className = 'form-text text-danger';
+    el.innerHTML = '<i class="bi bi-x-octagon me-1"></i>Email hanya didapat dari website — nyalakan "Buka website tiap bisnis", kalau tidak hasilnya nol.';
+  } else if (butuhEmail) {
+    el.className = 'form-text text-warning-emphasis';
+    el.innerHTML = '<i class="bi bi-info-circle me-1"></i>Hanya bisnis yang punya website dengan email yang lolos — hasil lebih sedikit tapi siap untuk email.';
+  } else if (mode === 'wa_atau_email') {
+    el.className = 'form-text text-muted';
+    el.innerHTML = 'Bisnis dengan nomor WA atau email lolos. Nomor WA juga dicari di website bisnisnya.';
+  } else {
+    el.className = 'form-text text-muted';
+    el.innerHTML = '';
+  }
+}
+
+function runNexaMaps() {
+  const targets = kumpulkanTargets();
+  if (!targets.length) { alert('Pilih minimal satu jenis vendor DAN satu wilayah.'); return; }
+  startJob('/nexaevent/run', {
+    search_targets: targets,
+    max_results: parseInt(document.getElementById('maxResults').value) || 20,
+    radius_km: parseFloat(document.getElementById('radiusKm').value) || 0,
+    mode_kontak: document.getElementById('modeKontak').value,
+    enrich_website: document.getElementById('enrichWebsite').checked,
+    lewati_email_ganda: document.getElementById('lewatiEmailGanda').checked,
+    dedup_enabled: document.getElementById('dedupEnabled').checked,
+    dedup_bulan: parseInt(document.getElementById('dedupBulan').value) || 6,
+    refresh_kontak: true,
+    filter_rating: parseFloat(document.getElementById('bintangMin').value) > 0,
+    min_rating: parseFloat(document.getElementById('bintangMin').value) || 0,
+    filter_reviews: (parseInt(document.getElementById('ulasanMin').value) || 0) > 0,
+    min_reviews: parseInt(document.getElementById('ulasanMin').value) || 0,
+    venue_ketat: document.getElementById('venueKetat').checked,
+    kapasitas_min: parseInt(document.getElementById('kapasitasMin').value) || 30,
+    listing_konkuren: parseInt(document.getElementById('listingKonkuren').value) || 0,
+    output_format: document.getElementById('outputFormat').value,
+    sertakan_bisnis_tutup: document.getElementById('sertakanTutup').checked,
+    headless: document.getElementById('headlessMode').checked,
+    mode_cepat: false,
+    use_proxy: document.getElementById('useProxy').checked,
+    apify_proxy_token: document.getElementById('apifyToken').value.trim(),
+    apify_proxy_group: document.getElementById('apifyGroup').value,
+    apify_proxy_country: document.getElementById('apifyCountry').value.trim(),
+  });
+}
+
+const PAKET_SWEEP = {{ paket_sweep|tojson }};
+
+function infoPaket() {
+  const p = PAKET_SWEEP[document.getElementById('paketSweep').value];
+  document.getElementById('infoPaket').innerHTML = p
+    ? `${escapeHtml(p.ket || '')} <br><strong>${p.keywords.length}</strong> kata kunci × wilayah
+       <strong>${escapeHtml(p.wilayah_pintasan || '-')}</strong>.`
+    : 'Atau susun sendiri di bawah. Duplikat antar kata kunci &amp; antar run otomatis dilewati.';
+}
+
+/** Isi baris target pertama dengan kata kunci & wilayah dari paket sweep. */
+async function terapkanPaket() {
+  const p = PAKET_SWEEP[document.getElementById('paketSweep').value];
+  if (!p || !pickers.length) return;
+  const { jenis, picker } = pickers[0];
+  const dk = await jenis._muat();
+  const kenal = new Set(dk.map(x => x.query));
+  jenis._terapkan(dk.filter(x => p.keywords.includes(x.query))
+    .concat(p.keywords.filter(k => !kenal.has(k)).map(k => ({ query: k, alasan: '', cari: k.toLowerCase() }))), p.nama);
+  if (p.wilayah_pintasan) {
+    const dw = await picker._muat();
+    const pin = pintasanWilayah().find(x => x.nama === p.wilayah_pintasan);
+    if (pin) picker._terapkan(pin.saring(dw), p.wilayah_pintasan);
+  }
+  hitungEstimasi();
+}
+
+let sumberAktif = 'maps';
+
+function pilihSumber(s) {
+  sumberAktif = s;
+  document.querySelectorAll('#tabSumber .nav-link').forEach(a => {
+    const aktif = a.dataset.sumber === s;
+    a.classList.toggle('active', aktif);
+    a.classList.toggle('text-dark', aktif); a.classList.toggle('fw-semibold', aktif);
+    a.classList.toggle('text-white', !aktif);
+  });
+  document.getElementById('paneMaps').classList.toggle('d-none', s !== 'maps');
+  document.getElementById('paneThreads').classList.toggle('d-none', s !== 'threads');
+  document.getElementById('estimasi').classList.toggle('d-none', s !== 'maps');
+  if (s === 'threads') estimasiThreads();
+}
+
+function jalankan() { if (sumberAktif === 'threads') runThreads(); else runNexaMaps(); }
+
+function daftarThreads() {
+  const kata = document.getElementById('thKata').value.split('\n').map(x => x.trim()).filter(Boolean);
+  const kota = document.getElementById('thKota').value.split(',').map(x => x.trim()).filter(Boolean);
+  return { kata, kota };
+}
+
+function estimasiThreads() {
+  const { kata, kota } = daftarThreads();
+  const n = kata.length * Math.max(kota.length, 1);
+  const maks = parseInt(document.getElementById('thMaks').value) || 15;
+  const profil = Math.min(n * maks * 2, 300);
+  const menit = Math.round((n * 40 + profil * 9) / 60);
+  document.getElementById('thEstimasi').textContent = n
+    ? `${n} pencarian, ±${profil} profil dibuka, ±${menit} menit` : '-';
+}
+
+function runThreads() {
+  const { kata, kota } = daftarThreads();
+  if (!kata.length) { alert('Isi minimal satu kata kunci Threads.'); return; }
+  startJob('/nexaevent/threads/run', {
+    kata_kunci: kata, kota,
+    max_results: parseInt(document.getElementById('thMaks').value) || 15,
+    min_followers: parseInt(document.getElementById('thFollowers').value) || 0,
+    wajib_kontak: document.getElementById('thWajibKontak').checked,
+    enrich_website: document.getElementById('thWeb').checked,
+    dedup_enabled: document.getElementById('thDedup').checked,
+    headless: document.getElementById('thHeadless').checked,
+    output_format: document.getElementById('thFormat').value,
+  });
+}
+
+function loginThreads() {
+  startJob('/nexaevent/threads/login', {});
+}
+
+let runTerputus = null;
+
+async function cekRunTerputus() {
+  try {
+    const d = await (await fetch('/nexaevent/terputus')).json();
+    if (!d.ada) return;
+    runTerputus = d;
+    if (d.threads) return;   // run Threads cukup dijalankan ulang (yang tersimpan dilewati)
+    document.getElementById('terputusInfo').innerHTML =
+      `Berhenti setelah <strong>${d.target_selesai}</strong> dari <strong>${d.total_target}</strong>
+       target (${escapeHtml(d.mulai_pada || '-')}). <strong>${d.jumlah_lead}</strong> lead sudah aman
+       di database. Sisa <strong>${d.sisa_target}</strong> target.`;
+    document.getElementById('btnLeadsRun').href = '/nexaevent/leads?run=' + encodeURIComponent(d.run_id);
+    const el = document.getElementById('bannerTerputus');
+    el.classList.remove('d-none'); el.classList.add('d-flex');
+  } catch (e) { /* pelengkap saja */ }
+}
+
+function tutupBannerTerputus() {
+  const el = document.getElementById('bannerTerputus');
+  el.classList.add('d-none'); el.classList.remove('d-flex');
+}
+
+function lanjutkanRun() {
+  if (!runTerputus) return;
+  startJob('/nexaevent/lanjutkan', {
+    run_id: runTerputus.run_id,
+    apify_proxy_token: document.getElementById('apifyToken').value.trim(),
+  });
+  tutupBannerTerputus();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('.target-row').forEach(pasangPicker);
+  hitungEstimasi();
+  infoKontak();
+  cekRunTerputus();
+  // Scraping berjalan di server: kembali ke halaman ini = tersambung lagi ke job-nya.
+  pulihkanJob('nexaevent').then(j => { if (!j) pulihkanJob('nexaevent_threads'); });
+  document.querySelectorAll('#tabSumber .nav-link').forEach(a => a.addEventListener('click', e => {
+    e.preventDefault(); pilihSumber(a.dataset.sumber);
+  }));
+  document.querySelectorAll('.th-saran').forEach(b => b.addEventListener('click', () => {
+    const ta = document.getElementById('thKata');
+    const k = b.textContent.replace(/^\+\s*/, '').trim();
+    const ada = ta.value.split('\n').map(x => x.trim().toLowerCase());
+    if (!ada.includes(k.toLowerCase())) ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + k;
+    estimasiThreads();
+  }));
+  ['thKata', 'thKota', 'thMaks'].forEach(id => document.getElementById(id).addEventListener('input', estimasiThreads));
+});
+</script>
+{% endblock %}

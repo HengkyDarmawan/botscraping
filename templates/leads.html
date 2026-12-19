@@ -8,6 +8,7 @@
 ?{{ dict(args, hal=hal)|urlencode }}
 {%- endmacro %}
 
+{% import "_ai_macro.html" as aim with context %}
 {% block content %}
 
 {% if kosong %}
@@ -121,6 +122,9 @@
           {% endfor %}
         </select>
       </div>
+      <div class="col-6 col-md-2">
+        {{ aim.filter_ai(filters.ai) }}
+      </div>
       <div class="col-6 col-md-3">
         <label class="form-label mb-1">Kontak</label>
         <select name="kontak" class="form-select form-select-sm">
@@ -133,7 +137,7 @@
       </div>
       {% if filters.tab %}<input type="hidden" name="tab" value="{{ filters.tab }}">{% endif %}
       {% if filters.run %}<input type="hidden" name="run" value="{{ filters.run }}">{% endif %}
-      <div class="col-12 col-md-9 d-flex gap-2 justify-content-md-end">
+      <div class="col-12 col-md-7 d-flex gap-2 justify-content-md-end">
         <button type="submit" class="btn btn-primary btn-sm">
           <i class="bi bi-funnel me-1"></i>Terapkan
         </button>
@@ -145,6 +149,8 @@
     </form>
   </div>
 </div>
+
+{{ aim.progres() }}
 
 <!-- Tabel -->
 {% include "_tab_leads.html" %}
@@ -163,6 +169,7 @@
         <i class="bi bi-arrow-counterclockwise me-1"></i>Kembalikan terpilih
       </button>
       {% endif %}
+      {{ aim.toolbar(tab_aktif, kembalikan=False) }}
       <div class="dropdown">
         <button class="btn btn-outline-secondary btn-sm dropdown-toggle" data-bs-toggle="dropdown">
           <i class="bi bi-stars me-1"></i>Bersihkan data
@@ -229,6 +236,10 @@
             {% elif l.verifikasi == 'disaring' %}
             <small class="d-block text-danger" style="font-size:.7rem"><i class="bi bi-funnel"></i> {{ l.alasan_saring }}</small>
             {% endif %}
+            {{ aim.badge(l) }}
+            {% if l.nama_gmaps and l.nama_gmaps != l.nama_bisnis %}
+            <small class="text-muted d-block text-truncate" style="max-width:300px;font-size:.68rem" title="{{ l.nama_gmaps }}">Nama di GMaps: {{ l.nama_gmaps }}</small>
+            {% endif %}
           </td>
           <td style="max-width:320px">
             <div class="fw-semibold text-primary" style="font-size:.82rem">{{ l.jasa_utama or '-' }}</div>
@@ -284,6 +295,7 @@
             <small class="text-muted info-kontak" style="font-size:.68rem">
               {% if l.tanggal_dihubungi %}Dihubungi {{ l.tanggal_dihubungi }}{% if l.kanal_kontak %} ({{ l.kanal_kontak }}){% endif %}{% endif %}
             </small>
+            {{ aim.hasil_kontak(l) }}
           </td>
           <td style="min-width:230px;max-width:260px">
             {% if l.wa_pitch %}
@@ -296,6 +308,8 @@
                     title="Template email & WhatsApp siap salin, plus tandai terkirim">
               <i class="bi bi-envelope-paper"></i> Email/WA
             </button>
+            <button class="btn btn-outline-primary btn-sm mb-1 btn-ai" title="Hasil & bukti validasi AI">
+              <i class="bi bi-robot"></i></button>
             <button class="btn btn-outline-danger btn-sm mb-1 btn-pesan" data-tab="proposal"
                     title="Teks proposal penawaran siap salin">
               <i class="bi bi-file-earmark-text"></i> Proposal
@@ -718,4 +732,5 @@ function lihatDetail(placeKey) {
     });
 }
 </script>
+{% include "_ai_validasi.html" %}
 {% endblock %}

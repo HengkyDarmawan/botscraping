@@ -1,7 +1,7 @@
 """
 ekspor.py — Export Excel/CSV dengan kolom yang dipilih user.
 
-Dipakai halaman Leads web-dev dan Leads Komponen. Writer-nya sama dengan file
+Dipakai halaman Leads web-dev, Leads Komponen, dan Leads Nexstadia. Writer-nya sama dengan file
 hasil scraping (scrapers/gmaps.py: hyperlink, warna prioritas, header beku,
 autofilter), bedanya hanya kolom yang ikut dan urutannya ditentukan user.
 
@@ -11,7 +11,7 @@ Kolom berawalan "_" adalah kolom turunan yang dihitung saat export, mis.
 from datetime import datetime
 from pathlib import Path
 
-from scrapers import komponen, kontak
+from scrapers import komponen, kontak, nexaevent, nexstadia
 
 OUTPUT_DIR = Path(__file__).resolve().parent / "output"
 
@@ -65,9 +65,33 @@ PRESET_WEBDEV = {
     "lengkap": [k for k, _, _ in KOLOM_WEBDEV],
 }
 
+# Kolom hasil validasi AI & umpan balik BD — ditambahkan ke menu yang belum
+# memilikinya (komponen sudah memuatnya di komponen.KOLOM_EXPORT).
+KOLOM_AI_EXPORT = [
+    ("ai_status", "Status AI", "Validasi AI"),
+    ("ai_skor", "Skor Keaktifan AI", "Validasi AI"),
+    ("ai_alasan", "Alasan AI", "Validasi AI"),
+    ("ai_pembuka", "Catatan Pembuka AI", "Validasi AI"),
+    ("hasil_kontak", "Hasil Kontak (BD)", "Validasi AI"),
+    ("ai_tanggal", "Tanggal Validasi AI", "Validasi AI"),
+]
+
+
+def _plus_ai(kolom):
+    ada = {k for k, _, _ in kolom}
+    return list(kolom) + [c for c in KOLOM_AI_EXPORT if c[0] not in ada]
+
+
 KATALOG = {
-    "webdev": {"kolom": KOLOM_WEBDEV, "preset": PRESET_WEBDEV},
+    "webdev": {"kolom": _plus_ai(KOLOM_WEBDEV), "preset": PRESET_WEBDEV},
     "komponen": {"kolom": komponen.KOLOM_EXPORT, "preset": komponen.PRESET_EXPORT},
+    "nexstadia": {"kolom": _plus_ai(nexstadia.KOLOM_EXPORT), "preset": nexstadia.PRESET_EXPORT,
+                  "preset_label": {"sales": "Siap sales (cabor, booking, paket)"}},
+    "nexaevent": {"kolom": _plus_ai(nexaevent.KOLOM_EXPORT), "preset": nexaevent.PRESET_EXPORT,
+                  "preset_label": {"review": "Lembar review (bintang, link, kontak)"},
+                  "opsi": [{"k": "hanya_disetujui", "label": "Vendor yang diekspor",
+                            "awal": "1", "pilihan": [{"v": "1", "label": "Hanya yang sudah disetujui"},
+                                                     {"v": "0", "label": "Semua (termasuk belum direview)"}]}]},
 }
 
 _TURUNAN = {
@@ -83,6 +107,10 @@ def katalog(ruang):
         "preset": k["preset"],
         # jsonify mengurutkan kunci dict; urutan tombol preset dikirim terpisah.
         "urutan_preset": list(k["preset"]),
+        # Label tombol preset tambahan (yang tidak ada di export-picker.js).
+        "preset_label": k.get("preset_label", {}),
+        # Dropdown tambahan di pemilih kolom (nilainya dikirim ke route export).
+        **({"opsi": k["opsi"]} if k.get("opsi") else {}),
     }
 
 

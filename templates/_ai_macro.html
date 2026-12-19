@@ -1,0 +1,102 @@
+{# Potongan tampilan validasi AI per baris lead — dipakai keempat halaman Leads.
+   Import dengan: {% import "_ai_macro.html" as aim with context %} #}
+
+{% macro toolbar(tab_aktif='', kembalikan=True) %}
+<button class="btn btn-outline-primary btn-sm" data-ai-pilih onclick="AI.dialog(kunciTerpilih())" disabled
+        title="Cek website + IG/FB/marketplace lalu dinilai & dirapikan AI. Yang sudah divalidasi dilewati.">
+  <i class="bi bi-robot me-1"></i>Validasi AI terpilih…
+</button>
+<button class="btn btn-primary btn-sm" onclick="AI.dialog([])"
+        title="Pilih target & jumlah lead yang divalidasi dan dibersihkan AI.">
+  <i class="bi bi-robot me-1"></i>Validasi & Bersihkan (AI)…
+</button>
+{% if ai_tolak_review %}
+<button class="btn btn-outline-success btn-sm" onclick="AI.setujuiRekomendasi()"
+        title="Setujui vendor yang dinilai AI valid dan belum direview (terpilih, atau semua sesuai filter).">
+  <i class="bi bi-check2-all me-1"></i>Setujui rekomendasi AI
+</button>
+{% elif tab_aktif == 'disaring' and kembalikan %}
+<button class="btn btn-outline-success btn-sm" data-ai-pilih onclick="AI.kembalikan(kunciTerpilih())" disabled>
+  <i class="bi bi-arrow-counterclockwise me-1"></i>Kembalikan terpilih
+</button>
+{% endif %}
+<button class="btn btn-outline-secondary btn-sm" onclick="AI.laporan()"
+        title="Kata kunci / kategori mana yang menghasilkan data bagus atau sampah">
+  <i class="bi bi-bar-chart me-1"></i>Kualitas data
+</button>
+<button class="btn btn-outline-secondary btn-sm" onclick="AI.pengaturan()">
+  <i class="bi bi-sliders me-1"></i>Pengaturan AI
+</button>
+{% endmacro %}
+
+{% macro badge(l) %}
+{% if l.ai_status %}
+{% set ai_kelas = {'valid': 'bg-success-subtle text-success-emphasis', 'ragu': 'bg-warning-subtle text-warning-emphasis',
+                   'tidak_valid': 'bg-danger-subtle text-danger-emphasis'}[l.ai_status] %}
+{% set ai_ikon = {'valid': 'bi-patch-check', 'ragu': 'bi-question-diamond', 'tidak_valid': 'bi-x-octagon'}[l.ai_status] %}
+<span class="badge {{ ai_kelas }} btn-ai" role="button" style="font-size:.62rem"
+      title="{{ l.ai_alasan or '' }} (dicek {{ l.ai_tanggal or '-' }}) — klik untuk bukti">
+  <i class="bi {{ ai_ikon }}"></i> AI: {{ ai_label[l.ai_status] }}{% if l.ai_skor is not none %} · aktif {{ l.ai_skor }}{% endif %}</span>
+{% if ai_tolak_review and l.ai_status == 'valid' and (l.status_review or 'Belum direview') == 'Belum direview' %}
+<span class="badge bg-success text-white" style="font-size:.62rem" title="AI menyarankan vendor ini disetujui">AI: Setujui</span>
+{% endif %}
+{% endif %}
+{% if l.ai_dirapikan %}<span class="badge bg-primary-subtle text-primary-emphasis btn-ai" role="button" style="font-size:.62rem"
+      title="{{ l.ai_dirapikan }} kolom dirapikan AI — klik untuk rincian"><i class="bi bi-magic"></i> dirapikan AI</span>{% endif %}
+{% if l.hasil_kontak %}
+<span class="badge {{ 'bg-danger-subtle text-danger-emphasis' if l.hasil_kontak in hasil_kontak_buruk else 'bg-info-subtle text-info-emphasis' }}"
+      style="font-size:.62rem" title="Umpan balik BD {{ l.tanggal_hasil_kontak or '' }}">
+  <i class="bi bi-flag"></i> {{ dict(hasil_kontak_opsi)[l.hasil_kontak] }}</span>
+{% endif %}
+{% if l.ai_nama_bersih and l.ai_nama_bersih != l.nama_bisnis and not ai_fix_nama_aktif %}
+<small class="d-block text-primary" style="font-size:.68rem">Saran nama AI: {{ l.ai_nama_bersih }}</small>
+{% endif %}
+{% if l.ai_pembuka %}
+<div class="small text-success-emphasis ai-pembuka" style="font-size:.7rem;max-width:320px">
+  <i class="bi bi-chat-quote"></i> <span class="ai-pembuka-teks">{{ l.ai_pembuka }}</span>
+  <a href="#" class="ai-salin ms-1" title="Salin catatan pembuka"><i class="bi bi-clipboard"></i></a>
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro hasil_kontak(l) %}
+<select class="form-select form-select-sm mt-1 ai-hasil-kontak" style="font-size:.72rem"
+        title="Hasil setelah menghubungi — data buruk otomatis disembunyikan & jadi pelajaran AI">
+  <option value="">Hasil kontak…</option>
+  {% for v, lbl in hasil_kontak_opsi %}
+  <option value="{{ v }}" {% if l.hasil_kontak == v %}selected{% endif %}>{{ lbl }}</option>
+  {% endfor %}
+</select>
+{% endmacro %}
+
+{% macro filter_ai(nilai) %}
+<label class="form-label mb-1">Status AI</label>
+<select name="ai" class="form-select form-select-sm">
+  {% for v, l in [('', 'Semua'), ('valid', '✓ Valid'), ('ragu', '? Ragu'),
+                  ('tidak_valid', '✗ Tidak valid'), ('belum', 'Belum dicek AI')] %}
+  <option value="{{ v }}" {% if (nilai or '') == v %}selected{% endif %}>{{ l }}</option>
+  {% endfor %}
+</select>
+{% endmacro %}
+
+{% macro progres() %}
+<div class="card mb-3 d-none border-primary" id="progressSection">
+  <div class="card-body py-2">
+    <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
+      <strong><i class="bi bi-robot text-primary me-1"></i>Validasi AI</strong>
+      <span class="badge bg-secondary" id="statusBadge">Menunggu</span>
+      <small class="text-muted"><span id="foundCount">0</span> lead selesai</small>
+      <div class="ms-auto d-flex gap-2">
+        <button class="btn btn-outline-danger btn-sm d-none" id="stopBtn" onclick="stopJob()">
+          <i class="bi bi-stop-fill me-1"></i>Stop</button>
+        <button class="btn btn-outline-primary btn-sm d-none" id="aiMuatUlang" onclick="window.location.reload()">
+          <i class="bi bi-arrow-clockwise me-1"></i>Muat ulang hasil</button>
+      </div>
+    </div>
+    <div class="progress mb-2" style="height:14px">
+      <div class="progress-bar progress-bar-striped progress-bar-animated" id="progressBar" style="width:0%">0%</div>
+    </div>
+    <div id="scrapeLog" class="small font-monospace bg-light rounded p-2" style="max-height:180px;overflow:auto"></div>
+  </div>
+</div>
+{% endmacro %}

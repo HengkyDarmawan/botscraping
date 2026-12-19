@@ -1,0 +1,755 @@
+{% extends "base.html" %}
+{% block title %}Mapping Harga — LeadScraper Pro{% endblock %}
+{% block page_title %}Mapping Harga{% endblock %}
+
+{% macro rp(n) -%}
+{%- if n is none or n == '' -%}—{%- else -%}{{ '{:,}'.format(n|int).replace(',', '.') }}{%- endif -%}
+{%- endmacro %}
+
+{% macro url_tab(t) -%}
+/mapping?tab={{ t }}{% if sumber and request.args.get('sumber') %}&sumber={{ sumber.id }}{% endif %}
+{%- endmacro %}
+
+{% block content %}
+<style>
+  .map-tabs .nav-link { color: #495057; }
+  .map-tabs .nav-link.active { font-weight: 600; }
+  .stat-kecil .angka { font-size: 1.4rem; font-weight: 700; line-height: 1.1; }
+  .stat-kecil .ket { font-size: .72rem; color: #6c757d; }
+  .tbl-detail td, .tbl-detail th { font-size: .78rem; vertical-align: top; }
+  .slot { display: inline-block; min-width: 8.5rem; margin: 0 .35rem .15rem 0; }
+  .slot .nm { font-size: .68rem; color: #6c757d; display: block; }
+  .isi-strip { color: #adb5bd; }
+  .isi-kosong { color: #ced4da; font-style: italic; }
+  .hari-ini { background: #fff3cd; }
+  .masalah-galat { border-left: 3px solid #dc3545; }
+  .masalah-peringatan { border-left: 3px solid #ffc107; }
+  .masalah-info { border-left: 3px solid #0dcaf0; }
+  .rentang { font-family: var(--bs-font-monospace); font-size: .72rem; }
+</style>
+
+<ul class="nav nav-tabs map-tabs mb-3">
+  {% for t, label, ikon in [('sumber', 'Sumber Data', 'bi-file-earmark-spreadsheet'),
+                            ('jalankan', 'Jalankan', 'bi-play-circle'),
+                            ('review', 'Review', 'bi-clipboard-check'),
+                            ('hasil', 'Hasil Harian', 'bi-graph-up'),
+                            ('pengaturan', 'Pengaturan', 'bi-gear')] %}
+  <li class="nav-item">
+    <a class="nav-link {% if tab == t %}active{% endif %}" href="{{ url_tab(t) }}">
+      <i class="bi {{ ikon }} me-1"></i>{{ label }}</a>
+  </li>
+  {% endfor %}
+</ul>
+
+<div id="pesanGlobal"></div>
+
+{# ═══════════════════════════ TAB SUMBER DATA ═══════════════════════════ #}
+{% if tab == 'sumber' %}
+
+{% if not master %}
+<div class="alert alert-warning d-flex align-items-center gap-2">
+  <i class="bi bi-shop fs-5"></i>
+  <div class="flex-grow-1">
+    <strong>MASTER TOKO belum diimpor.</strong> Tanpa daftar ini, nama toko seperti
+    <code>INDOTECH</code> vs <code>INDOTECH DIGITAL ASIA</code> tidak bisa disamakan.
+    Unggah <code>KEYWORD_DAN_MASTER_TOKO.xlsx</code> di tab Pengaturan.
+  </div>
+  <a href="/mapping?tab=pengaturan" class="btn btn-sm btn-warning">Ke Pengaturan</a>
+</div>
+{% endif %}
+
+<div class="row g-3 mb-3">
+  <div class="col-lg-5">
+    <div class="card h-100">
+      <div class="card-header fw-semibold"><i class="bi bi-upload me-1"></i>Unggah template</div>
+      <div class="card-body">
+        <form id="formUnggah" onsubmit="Mapping.unggah(event)">
+          <input type="file" class="form-control form-control-sm mb-2" name="berkas" accept=".xlsx" required>
+          <button class="btn btn-primary btn-sm" type="submit" id="btnUnggah">
+            <i class="bi bi-cloud-arrow-up me-1"></i>Unggah &amp; baca</button>
+        </form>
+        <p class="small text-muted mt-2 mb-0">
+          File <code>MAPPING_PRICE_KOMPETITOR.xlsx</code> dari tim (unduh dari Google Sheets sebagai .xlsx).
+          Berkas asli disimpan apa adanya dan tidak pernah ditimpa. Unggahan yang isinya sama persis
+          dengan yang terakhir tidak membuat versi baru.
+        </p>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-7">
+    <div class="card h-100">
+      <div class="card-header fw-semibold"><i class="bi bi-clock-history me-1"></i>Riwayat unggahan</div>
+      <div class="card-body p-0">
+        {% if daftar_sumber %}
+        <div class="table-responsive" style="max-height: 220px">
+          <table class="table table-sm table-hover mb-0 small">
+            <thead class="table-light"><tr><th>#</th><th>Diunggah</th><th>Berkas</th><th>Masalah</th><th></th></tr></thead>
+            <tbody>
+            {% for s in daftar_sumber %}
+              <tr class="{% if sumber and s.id == sumber.id %}table-primary{% endif %}">
+                <td>{{ s.id }}</td>
+                <td class="text-nowrap">{{ s.diunggah_pada|replace('T', ' ') }}</td>
+                <td>{{ s.nama_asli }}
+                  {% if s.aktif %}<span class="badge bg-success">aktif</span>{% endif %}</td>
+                <td>{% if s.n_masalah %}<span class="badge bg-warning text-dark">{{ s.n_masalah }}</span>{% else %}—{% endif %}</td>
+                <td class="text-nowrap text-end">
+                  <a class="btn btn-sm btn-outline-secondary py-0" href="/mapping?tab=sumber&sumber={{ s.id }}" title="Lihat"><i class="bi bi-eye"></i></a>
+                  {% if not s.aktif %}
+                  <button class="btn btn-sm btn-outline-success py-0" onclick="Mapping.aksi({{ s.id }}, 'aktif')" title="Jadikan aktif"><i class="bi bi-check2-circle"></i></button>
+                  {% endif %}
+                  <button class="btn btn-sm btn-outline-danger py-0" onclick="Mapping.hapus({{ s.id }}, {{ s.nama_asli|tojson|forceescape }})" title="Hapus"><i class="bi bi-trash"></i></button>
+                </td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="p-4 text-center text-muted small">Belum ada template yang diunggah.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+
+{% if sumber %}
+<div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+  <h6 class="mb-0">
+    {{ sumber.nama_asli }}
+    <small class="text-muted">· dibaca {{ (sumber.dibaca_pada or '')|replace('T', ' ') }}</small>
+    {% if not sumber.aktif %}<span class="badge bg-secondary">bukan sumber aktif</span>{% endif %}
+  </h6>
+  <div class="ms-auto d-flex gap-2">
+    <button class="btn btn-sm btn-outline-secondary" onclick="Mapping.aksi({{ sumber.id }}, 'baca-ulang')"
+            title="Baca ulang memakai MASTER TOKO & alias terbaru">
+      <i class="bi bi-arrow-repeat me-1"></i>Baca ulang</button>
+    <a class="btn btn-sm btn-success" href="/mapping/sumber/{{ sumber.id }}/unduh">
+      <i class="bi bi-file-earmark-excel me-1"></i>Unduh Excel</a>
+  </div>
+</div>
+
+{% if sumber.sheet_gagal %}
+<div class="alert alert-danger small">
+  <strong>Sheet dihentikan:</strong>
+  {% for sh, alasan in sumber.sheet_gagal.items() %}<div><b>{{ sh }}</b> — {{ alasan }}</div>{% endfor %}
+  Sheet lain tetap dibaca.
+</div>
+{% endif %}
+
+{% set n_galat = masalah|selectattr('tingkat', 'equalto', 'galat')|list|length %}
+{% set n_peringatan = masalah|selectattr('tingkat', 'equalto', 'peringatan')|list|length %}
+<div class="row g-2 mb-3 stat-kecil">
+  {% for label, nilai, acuan_n in [
+      ('Baris lengkap', total_harga.baris_lengkap or 0, acuan.total_baris),
+      ('Slot harga kompetitor', total_harga.slot or 0, acuan.total_slot),
+      ('Slot berisi angka', total_harga.angka or 0, acuan.slot_angka),
+      ('TIDAK USAH CEK', total_harga.tidak_usah_cek or 0, acuan.slot_tidak_usah_cek),
+      ('Slot kosong / "-"', (total_harga.kosong or 0) + (total_harga.strip or 0), None),
+      ('Masalah (galat + peringatan)', n_galat + n_peringatan, None)] %}
+  <div class="col-6 col-md-4 col-xl-2">
+    <div class="card"><div class="card-body py-2">
+      <div class="angka">{{ rp(nilai) }}</div>
+      <div class="ket">{{ label }}
+        {% if acuan_n is not none %}
+          {% if nilai == acuan_n %}<span class="text-success" title="Sama dengan angka acuan spesifikasi">✓ acuan {{ rp(acuan_n) }}</span>
+          {% else %}<span class="text-warning" title="Berbeda dari angka acuan spesifikasi (file 18 Des 2026) — wajar bila template sudah berubah">≠ acuan {{ rp(acuan_n) }}</span>{% endif %}
+        {% endif %}
+      </div>
+    </div></div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="row g-3 mb-3">
+  <div class="col-xl-7">
+    <div class="card h-100">
+      <div class="card-header fw-semibold"><i class="bi bi-table me-1"></i>Ringkasan per sheet</div>
+      <div class="card-body p-0">
+        <div class="table-responsive">
+        <table class="table table-sm mb-0 small">
+          <thead class="table-light">
+            <tr><th>Sheet</th><th>Sisi</th><th class="text-end">Blok</th><th class="text-end">Baris</th>
+                <th class="text-end" title="Angka acuan spesifikasi">Acuan</th>
+                <th class="text-end">Tdk lengkap</th><th class="text-end">Toko</th><th class="text-end">Slot</th>
+                <th class="text-end">Angka</th><th class="text-end">"-"</th><th class="text-end">Kosong</th>
+                <th class="text-end" title="TIDAK USAH CEK">TUC</th><th class="text-end">Teks</th></tr>
+          </thead>
+          <tbody>
+          {% for r in tabel_ringkasan %}
+            <tr>
+              <td>{{ r.sheet }}{% if r.jenis == 'perbandingan' %} <span class="badge bg-light text-dark border">perbandingan</span>{% endif %}</td>
+              <td>{{ r.platform|capitalize }}</td>
+              <td class="text-end">{{ r.blok }}{% if r.jenis == 'perbandingan' %} <span class="text-muted">({{ r.baris_per_blok|join('/') }})</span>{% endif %}</td>
+              <td class="text-end fw-semibold">{{ r.baris_lengkap }}</td>
+              <td class="text-end">{% if r.acuan is none %}<span class="text-muted">—</span>
+                {% elif r.cocok %}<span class="text-success">{{ r.acuan }} ✓</span>
+                {% else %}<span class="text-warning">{{ r.acuan }} ≠</span>{% endif %}</td>
+              <td class="text-end">{{ r.tidak_lengkap or '' }}</td>
+              <td class="text-end">{{ r.toko }}</td>
+              <td class="text-end">{{ r.slot }}</td>
+              <td class="text-end">{{ r.angka }}</td>
+              <td class="text-end">{{ r.strip }}</td>
+              <td class="text-end">{{ r.kosong }}</td>
+              <td class="text-end">{{ r.tidak_usah_cek or '' }}</td>
+              <td class="text-end">{% if r.teks %}<span class="text-warning">{{ r.teks }}</span>{% endif %}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="col-xl-5">
+    <div class="card mb-3">
+      <div class="card-header fw-semibold"><i class="bi bi-calendar-week me-1"></i>Jadwal mapping
+        <small class="text-muted fw-normal">· hari ini {{ hari_ini|capitalize }}</small></div>
+      <div class="card-body p-0">
+        {% if sumber.jadwal %}
+        <table class="table table-sm mb-0 small">
+          {% for hari, daftar in sumber.jadwal.items() %}
+          <tr class="{% if hari == hari_ini %}hari-ini fw-semibold{% endif %}">
+            <td style="width:5.5rem">{{ hari|capitalize }}</td><td>{{ daftar|join(', ') }}</td></tr>
+          {% endfor %}
+        </table>
+        {% else %}<div class="p-3 text-muted small">Sheet JADWAL MAPPING tidak terbaca.</div>{% endif %}
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header fw-semibold d-flex align-items-center">
+        <span><i class="bi bi-exclamation-diamond me-1"></i>Masalah &amp; catatan</span>
+        <select class="form-select form-select-sm ms-auto w-auto" onchange="Mapping.saringMasalah(this.value)">
+          <option value="">Semua ({{ masalah|length }})</option>
+          <option value="galat">Galat ({{ n_galat }})</option>
+          <option value="peringatan">Peringatan ({{ n_peringatan }})</option>
+          <option value="info">Info ({{ masalah|length - n_galat - n_peringatan }})</option>
+        </select>
+      </div>
+      <div class="card-body p-2" style="max-height: 320px; overflow-y: auto" id="daftarMasalah">
+        {% for m in masalah %}
+        <div class="masalah-{{ m.tingkat }} ps-2 mb-2 small" data-tingkat="{{ m.tingkat }}">
+          <span class="badge {{ {'galat': 'bg-danger', 'peringatan': 'bg-warning text-dark', 'info': 'bg-info text-dark'}[m.tingkat] }}">{{ m.tingkat }}</span>
+          <b>{{ m.sheet }}</b>{% if m.platform %} · {{ m.platform|capitalize }}{% endif %}{% if m.blok %} · blok {{ m.blok }}{% endif %}{% if m.sel %} · <code>{{ m.sel }}</code>{% endif %}
+          <div>{{ m.pesan }}</div>
+        </div>
+        {% else %}
+        <div class="text-muted small">Tidak ada masalah.</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header fw-semibold" role="button" data-bs-toggle="collapse" data-bs-target="#panelToko">
+    <i class="bi bi-shop me-1"></i>Toko acuan per blok <small class="text-muted fw-normal">(klik untuk buka)</small>
+  </div>
+  <div class="collapse" id="panelToko">
+    <div class="card-body p-0">
+      <div class="table-responsive">
+      <table class="table table-sm mb-0 small">
+        <thead class="table-light"><tr><th>Sheet</th><th>Sisi</th><th>Blok</th><th>Nama di template</th><th>Nama baku</th><th>URL bersih</th><th>Catatan</th></tr></thead>
+        <tbody>
+        {% for b in blok %}{% for t in b.toko %}
+          <tr>
+            <td>{{ b.sheet }}</td><td>{{ b.platform|capitalize }}</td>
+            <td>{{ b.blok_ke }}{% if b.toko_warisan %} <span class="badge bg-light text-dark border" title="Diwarisi dari blok {{ t.diwarisi_dari }}">warisan</span>{% endif %}</td>
+            <td>{{ t.nama_asli }} {% if t.sel_nama %}<code>{{ t.sel_nama }}</code>{% endif %}</td>
+            <td>{{ t.nama_baku }}{% if not t.master_id %} <span class="badge bg-warning text-dark">bukan master</span>{% endif %}</td>
+            <td>{% if t.url_bersih %}<a href="{{ t.url_bersih }}" target="_blank" rel="noopener">{{ t.url_bersih|replace('https://', '') }}</a>{% else %}<span class="text-danger">—</span>{% endif %}</td>
+            <td class="text-muted">{{ t.catatan }}</td>
+          </tr>
+        {% endfor %}{% endfor %}
+        </tbody>
+      </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card mb-3">
+  <div class="card-header d-flex flex-wrap gap-2 align-items-center">
+    <span class="fw-semibold me-2"><i class="bi bi-list-ul me-1"></i>Barang</span>
+    <select class="form-select form-select-sm w-auto" id="fSheet" onchange="Mapping.muatBaris()">
+      {% for sh in sheets %}<option value="{{ sh }}">{{ sh }}</option>{% endfor %}
+    </select>
+    <select class="form-select form-select-sm w-auto" id="fPlatform" onchange="Mapping.muatBaris()">
+      <option value="">Tokopedia + Shopee</option><option value="tokopedia">Tokopedia</option><option value="shopee">Shopee</option>
+    </select>
+    <input class="form-control form-control-sm w-auto" id="fCari" placeholder="Cari produk…" oninput="Mapping.muatBarisTunda()">
+    <div class="form-check form-check-inline small mb-0">
+      <input class="form-check-input" type="checkbox" id="fMasalah" onchange="Mapping.muatBaris()">
+      <label class="form-check-label" for="fMasalah">hanya yang bermasalah</label>
+    </div>
+    <span class="ms-auto small text-muted" id="infoBaris"></span>
+  </div>
+  <div class="card-body p-0">
+    <div class="table-responsive" style="max-height: 70vh">
+      <table class="table table-sm table-hover mb-0 tbl-detail">
+        <thead class="table-light" style="position: sticky; top: 0; z-index: 1">
+          <tr><th>Baris</th><th>Sisi</th><th>Produk</th><th class="text-end">Modal</th><th>Toko</th>
+              <th class="text-end">Harga jual</th><th>Kompetitor</th><th>Catatan</th></tr>
+        </thead>
+        <tbody id="tbodyBaris"><tr><td colspan="8" class="text-center text-muted p-4">Memuat…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{# ═══════════════════════════ TAB JALANKAN ═══════════════════════════ #}
+{% elif tab == 'jalankan' %}
+{% if not sumber %}
+<div class="alert alert-warning">Belum ada template. Unggah dulu di tab <a href="/mapping?tab=sumber">Sumber Data</a>.</div>
+{% else %}
+<div class="row g-3">
+  <div class="col-xl-5">
+    <div class="card mb-3">
+      <div class="card-header fw-semibold"><i class="bi bi-ui-checks me-1"></i>Pilih tugas</div>
+      <div class="card-body small">
+        <div class="mb-2">
+          <label class="form-label mb-1">Sheet</label>
+          <select class="form-select form-select-sm" id="jSheet" onchange="Mapping.isiBlok()">
+            {% for sh, isi in struktur.items() %}<option value="{{ sh }}"{% if sh == 'SANDISK LEXAR' %} selected{% endif %}>{{ sh }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="mb-2">
+          <label class="form-label mb-1">Platform</label>
+          <select class="form-select form-select-sm" id="jPlatform" onchange="Mapping.isiBlok()">
+            <option value="tokopedia">Tokopedia</option>
+            <option value="shopee" disabled>Shopee (Fase 7)</option>
+          </select>
+        </div>
+        <div class="mb-2">
+          <label class="form-label mb-1">Blok <span class="text-muted">(kosong = semua blok)</span></label>
+          <div id="jBlok" class="d-flex flex-wrap gap-2"></div>
+        </div>
+        <div class="mb-2">
+          <label class="form-label mb-1">Saring nama barang <span class="text-muted">(opsional, mis. <code>optimus</code>)</span></label>
+          <input class="form-control form-control-sm" id="jCari" maxlength="80">
+        </div>
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="jAi" checked>
+          <label class="form-check-label" for="jAi">Pakai AI untuk kandidat yang ragu (Prompt B) &amp; barang tanpa keyword (Prompt A)</label></div>
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="jSibuk">
+          <label class="form-check-label" for="jSibuk">Tetap pakai AI di jam sibuk DeepSeek</label></div>
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="jSegar">
+          <label class="form-check-label" for="jSegar">Ambil ulang semua (abaikan cache pencarian {{ atur.umur_cache_jam }} jam &amp; halaman produk hari ini)</label></div>
+        <div class="form-check"><input class="form-check-input" type="checkbox" id="jBanding">
+          <label class="form-check-label" for="jBanding">Uji mutu: jalankan Prompt A juga untuk barang yang sudah punya keyword (hasil hanya disimpan untuk dibandingkan)</label></div>
+        <div class="form-check mb-3"><input class="form-check-input" type="checkbox" id="jBrowser">
+          <label class="form-check-label" for="jBrowser">Tampilkan jendela browser</label></div>
+        <button class="btn btn-outline-primary btn-sm" onclick="Mapping.pratinjau()" id="btnPratinjau">
+          <i class="bi bi-calculator me-1"></i>Hitung tugas &amp; biaya</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header fw-semibold"><i class="bi bi-key me-1"></i>Keyword &amp; AI</div>
+      <div class="card-body small">
+        <div>Keyword: <b>{{ keyword.total }}</b> barang — <span class="text-success">{{ keyword.siap }} siap</span>,
+          <span class="{% if keyword.perlu %}text-warning{% endif %}">{{ keyword.perlu }} menunggu jawaban KONFIRMASI</span>
+          {% if keyword.prompt_a %}, {{ keyword.prompt_a }} dari Prompt A{% endif %}.</div>
+        {% set belum = konfirmasi|rejectattr('terjawab')|list %}
+        {% if belum %}<div class="text-warning">Belum dijawab: {% for q in belum %}<b>{{ q.kode }}</b> ({{ q.n_keyword }} barang){{ ', ' if not loop.last }}{% endfor %} —
+          <a href="/mapping?tab=pengaturan#konfirmasi">jawab di Pengaturan</a>. Barang itu masuk REVIEW walau harganya ketemu.</div>{% endif %}
+        <div class="mt-1">{% if koneksi.kunci_terisi and atur.tarif_masuk_per_juta and atur.tarif_keluar_per_juta %}<span class="badge bg-success">AI aktif</span>
+          <span class="text-muted">— aturan memutuskan dulu; listing yang ragu dinilai AI (Prompt B), barang tanpa keyword lewat Prompt A.</span>
+          {% else %}<span class="badge bg-secondary">AI tidak aktif</span> <span class="text-muted">— kasus ragu langsung masuk REVIEW.</span>{% endif %}</div>
+        <div>AI: {{ koneksi.model }} · kunci {% if koneksi.kunci_terisi %}<span class="text-success">terisi</span>{% else %}<span class="text-danger">belum diisi</span>{% endif %}
+          · tarif {% if atur.tarif_masuk_per_juta and atur.tarif_keluar_per_juta %}<span class="text-success">terisi</span>{% else %}<span class="text-danger">belum diisi — AI tidak dipanggil</span>{% endif %}
+          {% if jam_sibuk %}· <span class="text-warning">sekarang jam sibuk DeepSeek</span>{% endif %}</div>
+        <div>Biaya AI hari ini Rp {{ rp(biaya_hari_ini.biaya|round|int) }} dari Rp {{ rp(atur.anggaran_ai_harian|float|int) }} ·
+          bulan ini Rp {{ rp(biaya_bulan_ini.biaya|round|int) }}</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-xl-7">
+    <div class="card mb-3 d-none" id="kartuPratinjau">
+      <div class="card-header fw-semibold"><i class="bi bi-list-check me-1"></i>Tugas</div>
+      <div class="card-body small" id="isiPratinjau"></div>
+    </div>
+    <div class="card {% if not job_aktif %}d-none{% endif %}" id="kartuProgres">
+      <div class="card-header fw-semibold d-flex align-items-center">
+        <span><i class="bi bi-activity me-1"></i>Progres <span id="labelProses"></span></span>
+        <button class="btn btn-sm btn-outline-danger ms-auto" id="btnStop" onclick="Mapping.stop()"><i class="bi bi-stop-circle me-1"></i>Stop</button>
+      </div>
+      <div class="card-body">
+        <div class="progress mb-2" style="height: 8px"><div class="progress-bar" id="barProgres" style="width: 0%"></div></div>
+        <pre class="small bg-light p-2 mb-0" id="logProgres" style="max-height: 55vh; overflow-y: auto; white-space: pre-wrap"></pre>
+        <div id="selesaiProgres" class="mt-2"></div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{# ═══════════════════════════ TAB REVIEW ═══════════════════════════════ #}
+{% elif tab == 'review' %}
+<ul class="nav nav-pills mb-3 small">
+  <li class="nav-item"><a class="nav-link py-1 {% if mode != 'uji' %}active{% endif %}" href="/mapping?tab=review">REVIEW dari proses</a></li>
+  <li class="nav-item"><a class="nav-link py-1 {% if mode == 'uji' %}active{% endif %}" href="/mapping?tab=review&mode=uji">Set uji berlabel (Fase 3)</a></li>
+</ul>
+{% if mode == 'uji' %}
+<div class="row g-3">
+  <div class="col-xl-4">
+    <div class="card mb-3">
+      <div class="card-header fw-semibold"><i class="bi bi-collection me-1"></i>Set uji</div>
+      <div class="card-body p-0">
+        <table class="table table-sm mb-0 small">
+          <thead class="table-light"><tr><th>#</th><th>Status</th><th class="text-end">Pasangan</th><th class="text-end">Dilabel</th></tr></thead>
+          <tbody>
+          {% for s in daftar_set %}
+            <tr role="button" onclick="Mapping.pilihSet({{ s.id }})" id="rowSet{{ s.id }}">
+              <td>{{ s.id }}</td>
+              <td><span class="badge {{ {'siap_label': 'bg-success', 'mengumpulkan': 'bg-primary', 'galat': 'bg-danger'}.get(s.status, 'bg-secondary') }}">{{ s.status }}</span>
+                <div class="text-muted" style="font-size:.66rem">{{ (s.dibuat or '')|replace('T', ' ') }}</div></td>
+              <td class="text-end">{{ s.n }}</td>
+              <td class="text-end">{{ s.label_sama + s.label_beda }}<div class="text-muted" style="font-size:.66rem">S {{ s.label_sama }} · B {{ s.label_beda }}{% if s.label_lewati %} · L {{ s.label_lewati }}{% endif %}</div></td>
+            </tr>
+          {% else %}
+            <tr><td colspan="4" class="text-center text-muted p-3">Belum ada set uji.</td></tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card mb-3 d-none" id="kartuOpini">
+      <div class="card-header fw-semibold"><i class="bi bi-robot me-1"></i>Validasi AI</div>
+      <div class="card-body small">
+        <div id="infoOpini" class="mb-2"></div>
+        <p class="text-muted mb-2">AI (Prompt B) menilai semua pasangan lebih dulu. Jawabannya <b>disembunyikan</b> selama Anda melabel;
+          setelah Anda menjawab, pasangan yang berbeda pendapat muncul di saringan <b>"Beda dengan AI"</b> untuk dicek ulang.</p>
+        <button class="btn btn-sm btn-primary" id="btnOpini" onclick="Mapping.opiniAI()"><i class="bi bi-robot me-1"></i>Validasi AI dulu</button>
+      </div>
+    </div>
+    <div class="card mb-3 d-none" id="kartuScrapingSet">
+      <div class="card-header fw-semibold"><i class="bi bi-heart-pulse me-1"></i>Kesehatan scraping set</div>
+      <div class="card-body small" id="kesehatanSet"></div>
+    </div>
+    <div class="card mb-3">
+      <div class="card-header fw-semibold" role="button" data-bs-toggle="collapse" data-bs-target="#panelKumpul">
+        <i class="bi bi-plus-circle me-1"></i>Kumpulkan set baru <small class="text-muted fw-normal">(klik)</small></div>
+      <div class="collapse {% if not daftar_set %}show{% endif %}" id="panelKumpul">
+        <div class="card-body small">
+          <p class="text-muted">Membuka toko asli (Tokopedia) dan mengambil per barang × toko: kandidat yang dianggap sama,
+            yang ragu, dan yang mirip tapi ditolak aturan. Tanpa AI, tidak mengubah hasil harian. ±30–60 menit.</p>
+          <div class="mb-2" id="uSheets">
+            {% for sh in ['SANDISK LEXAR', 'WD', 'SSD MSI', 'MONITOR ASUS', 'MONITOR SAMSUNG', 'MONITOR LENOVO', 'MONITOR MSI', 'SYNO', 'MONITOR GBT & VIEWSONIC'] %}
+            <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" value="{{ sh }}" id="us{{ loop.index }}" {% if loop.index <= 5 %}checked{% endif %}>
+              <label class="form-check-label" for="us{{ loop.index }}">{{ sh }}</label></div>
+            {% endfor %}
+          </div>
+          <div class="row g-2 mb-2">
+            <div class="col-4"><label class="form-label mb-0">Barang / sheet</label><input class="form-control form-control-sm" id="uProduk" value="10"></div>
+            <div class="col-4"><label class="form-label mb-0">Toko / sheet</label><input class="form-control form-control-sm" id="uToko" value="3"></div>
+            <div class="col-4"><label class="form-label mb-0">Target pasangan</label><input class="form-control form-control-sm" id="uTarget" value="260"></div>
+          </div>
+          <div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="uTambah" {% if not daftar_set %}disabled{% endif %}>
+            <label class="form-check-label" for="uTambah">Tambahkan ke set yang dipilih (barang yang sudah ada dilewati)</label></div>
+          <button class="btn btn-sm btn-primary" onclick="Mapping.kumpulUji()"><i class="bi bi-play-fill me-1"></i>Kumpulkan</button>
+        </div>
+      </div>
+    </div>
+    <div class="card {% if not job_aktif %}d-none{% endif %}" id="kartuProgres">
+      <div class="card-header fw-semibold d-flex align-items-center">
+        <span><i class="bi bi-activity me-1"></i><span id="labelProses"></span></span>
+        <button class="btn btn-sm btn-outline-danger ms-auto" id="btnStop" onclick="Mapping.stop()"><i class="bi bi-stop-circle"></i></button>
+      </div>
+      <div class="card-body">
+        <div class="progress mb-2" style="height: 6px"><div class="progress-bar" id="barProgres" style="width: 0%"></div></div>
+        <pre class="small bg-light p-2 mb-0" id="logProgres" style="max-height: 35vh; overflow-y: auto; white-space: pre-wrap"></pre>
+        <div id="selesaiProgres" class="mt-2"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-xl-8">
+    <div class="card mb-3 d-none" id="kartuLabel">
+      <div class="card-header d-flex flex-wrap gap-2 align-items-center">
+        <span class="fw-semibold"><i class="bi bi-tag me-1"></i>Label <span id="infoSet"></span></span>
+        <input class="form-control form-control-sm w-auto ms-auto" id="peninjau" placeholder="Nama peninjau" style="max-width: 160px">
+        <select class="form-select form-select-sm w-auto" id="lSaring" onchange="Mapping.tampilLabel(0)">
+          <option value="belum">Belum dilabel</option><option value="beda_ai">Beda dengan AI</option><option value="semua">Semua</option><option value="LEWATI">Dilewati</option>
+        </select>
+      </div>
+      <div class="card-body" id="isiLabel"></div>
+      <div class="card-footer small text-muted">
+        Keyboard: <kbd>S</kbd> Sama · <kbd>B</kbd> Bukan · <kbd>L</kbd> Lewati (tidak yakin) · <kbd>←</kbd>/<kbd>→</kbd> pindah.
+        Nilai &ge; 98% dihitung dari jawaban Anda, jadi jawab hanya bila yakin; buka tautan listing bila perlu.
+      </div>
+    </div>
+    <div class="card d-none" id="kartuNilai">
+      <div class="card-header fw-semibold d-flex flex-wrap align-items-center gap-2">
+        <span><i class="bi bi-clipboard-data me-1"></i>Penilaian</span>
+        <div class="form-check form-check-inline mb-0 ms-auto small"><input class="form-check-input" type="checkbox" id="nAi" checked>
+          <label class="form-check-label" for="nAi">Pakai AI (Prompt B)</label></div>
+        <input class="form-control form-control-sm w-auto" id="nModel" placeholder="model lain (opsional)" style="max-width: 180px">
+        <input class="form-control form-control-sm w-auto d-none" id="nTarifMasuk" placeholder="Rp input/1jt" style="max-width: 110px">
+        <input class="form-control form-control-sm w-auto d-none" id="nTarifKeluar" placeholder="Rp output/1jt" style="max-width: 110px">
+        <button class="btn btn-sm btn-primary" onclick="Mapping.nilaiUji()"><i class="bi bi-play-fill me-1"></i>Nilai sekarang</button>
+      </div>
+      <div class="card-body small" id="isiNilai"></div>
+    </div>
+  </div>
+</div>
+{% else %}
+<div class="alert alert-info small">
+  Daftar sel berstatus <b>REVIEW</b> dari proses terakhir, beserta alasannya. Tombol <i>Sama / Bukan / Lewati</i>,
+  label manusia, dan persetujuan harga dibuat di <b>Fase 4</b>. Untuk sekarang, keputusan dibuat di Excel hasil
+  (sheet <code>REVIEW</code>).
+</div>
+<div class="d-flex gap-2 align-items-center mb-2 small">
+  <label>Proses</label>
+  <select class="form-select form-select-sm w-auto" id="rProses" onchange="Mapping.muatHasil('review')">
+    {% for p in daftar_proses %}<option value="{{ p.id }}">#{{ p.id }} · {{ p.pilihan.sheet }} · {{ (p.dibuat or '')|replace('T', ' ') }} · {{ p.status }}</option>{% endfor %}
+  </select>
+</div>
+<div class="card"><div class="card-body p-0"><div class="table-responsive" style="max-height: 75vh">
+  <table class="table table-sm mb-0 tbl-detail">
+    <thead class="table-light" style="position: sticky; top: 0"><tr><th>Sel</th><th>Barang</th><th>Toko</th><th class="text-end">Harga ditemukan</th><th>Alasan</th><th>Listing / kandidat</th></tr></thead>
+    <tbody id="tbodyReview"><tr><td colspan="6" class="text-center text-muted p-4">{% if daftar_proses %}Memuat…{% else %}Belum ada proses.{% endif %}</td></tr></tbody>
+  </table>
+</div></div></div>
+
+{% endif %}
+
+{# ═══════════════════════════ TAB HASIL ════════════════════════════════ #}
+{% elif tab == 'hasil' %}
+<div class="card mb-3">
+  <div class="card-header fw-semibold"><i class="bi bi-clock-history me-1"></i>Proses</div>
+  <div class="card-body p-0"><div class="table-responsive" style="max-height: 260px">
+    <table class="table table-sm table-hover mb-0 small">
+      <thead class="table-light"><tr><th>#</th><th>Mulai</th><th>Sheet</th><th>Status</th><th>Sel</th><th>Ringkasan</th><th class="text-end">Biaya AI</th><th></th></tr></thead>
+      <tbody>
+      {% for p in daftar_proses %}
+        <tr role="button" onclick="Mapping.pilihProses({{ p.id }})" id="rowProses{{ p.id }}">
+          <td>{{ p.id }}</td>
+          <td class="text-nowrap">{{ (p.dibuat or '')|replace('T', ' ') }}</td>
+          <td>{{ p.pilihan.sheet }}{% if p.pilihan.blok %} · blok {{ p.pilihan.blok|join(',') }}{% endif %}{% if p.pilihan.cari %} · "{{ p.pilihan.cari }}"{% endif %}</td>
+          <td><span class="badge {{ {'selesai': 'bg-success', 'berjalan': 'bg-primary', 'dihentikan': 'bg-secondary', 'terputus': 'bg-warning text-dark', 'galat': 'bg-danger'}.get(p.status, 'bg-light text-dark') }}">{{ p.status }}</span></td>
+          <td>{{ p.ringkasan.sel or '' }}</td>
+          <td>{% for k, v in (p.ringkasan.status or {}).items() %}{{ k }} {{ v }}{{ ' · ' if not loop.last }}{% endfor %}</td>
+          <td class="text-end">{{ rp(p.biaya_ai|round|int) if p.biaya_ai else '—' }}</td>
+          <td class="text-nowrap text-end">
+            <a class="btn btn-sm btn-success py-0" href="/mapping/proses/{{ p.id }}/unduh" onclick="event.stopPropagation()" title="Unduh Excel hasil"><i class="bi bi-file-earmark-excel"></i></a>
+            {% if p.status in ('terputus', 'dihentikan', 'galat') %}
+            <button class="btn btn-sm btn-outline-primary py-0" onclick="event.stopPropagation(); Mapping.lanjut({{ p.id }})" title="Lanjutkan (toko yang sudah selesai dilewati)"><i class="bi bi-play"></i></button>
+            {% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="8" class="text-center text-muted p-4">Belum ada proses. Mulai di tab <a href="/mapping?tab=jalankan">Jalankan</a>.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div></div>
+</div>
+<div class="row g-3 mb-3 {% if not daftar_proses %}d-none{% endif %}">
+  <div class="col-xl-7">
+    <div class="card h-100">
+      <div class="card-header fw-semibold"><i class="bi bi-arrow-left-right me-1"></i>Perubahan dibanding Excel tim <span class="text-muted fw-normal small" id="judulPerubahan"></span></div>
+      <div class="card-body">
+        <div class="d-flex flex-wrap gap-2" id="kartuPerubahan"></div>
+        <div class="small text-muted mt-2">Klik kartu untuk menyaring tabel di bawah. "Hilang" = tim punya harga tetapi sistem tidak menemukan listingnya — cek manual, bisa jadi pencarian meleset.
+          Unduhan Excel memuat sheet <b>PERUBAHAN</b> berisi daftar yang sama.</div>
+        <div class="small mt-2" id="infoAI"></div>
+      </div>
+    </div>
+  </div>
+  <div class="col-xl-5">
+    <div class="card h-100">
+      <div class="card-header fw-semibold"><i class="bi bi-heart-pulse me-1"></i>Kesehatan scraping</div>
+      <div class="card-body small" id="kesehatanScraping"></div>
+    </div>
+  </div>
+</div>
+<div class="card {% if not daftar_proses %}d-none{% endif %}">
+  <div class="card-header d-flex flex-wrap gap-2 align-items-center">
+    <span class="fw-semibold me-2"><i class="bi bi-table me-1"></i>Hasil per sel <span id="judulHasil"></span></span>
+    <select class="form-select form-select-sm w-auto" id="hPerubahan" onchange="Mapping.saringHasil()">
+      <option value="">Semua perubahan</option>
+    </select>
+    <select class="form-select form-select-sm w-auto" id="hStatus" onchange="Mapping.saringHasil()">
+      <option value="">Semua status</option>{% for s in ('SAH', 'TIDAK_DITEMUKAN', 'STOK_HABIS', 'REVIEW', 'DIBLOKIR', 'GAGAL', 'LEWATI') %}<option>{{ s }}</option>{% endfor %}
+    </select>
+    <select class="form-select form-select-sm w-auto" id="hSheet" onchange="Mapping.saringHasil()"><option value="">Semua sheet</option></select>
+    <select class="form-select form-select-sm w-auto" id="hToko" onchange="Mapping.saringHasil()"><option value="">Semua toko</option></select>
+    <span class="ms-auto small text-muted" id="infoHasil"></span>
+    <button class="btn btn-sm btn-success" onclick="Mapping.eksporPilihan()" title="Centang baris tertentu; tanpa centang = semua baris yang tampil">
+      <i class="bi bi-file-earmark-excel me-1"></i><span id="labelEkspor">Ekspor yang tampil</span></button>
+  </div>
+  <div class="card-body p-0"><div class="table-responsive" style="max-height: 70vh">
+    <table class="table table-sm mb-0 tbl-detail">
+      <thead class="table-light" style="position: sticky; top: 0"><tr><th><input class="form-check-input" type="checkbox" id="pilihSemua" title="Pilih semua yang tampil" onchange="Mapping.pilihSemua(this.checked)"></th><th>Sel</th><th>Barang</th><th>Toko</th><th>Status</th><th title="a = pasangan tersimpan · b = aturan · d = diputuskan AI · e = review manusia">Lgkh</th>
+        <th class="text-end">Harga dasar</th><th class="text-end">Isi lama</th><th class="text-end">Perubahan</th><th class="text-end" title="harga tampil · kupon · stok">Tampil / kupon / stok</th><th>Listing</th><th>Catatan</th></tr></thead>
+      <tbody id="tbodyHasil"></tbody>
+    </table>
+  </div></div>
+</div>
+
+{# ═══════════════════════════ TAB PENGATURAN ═══════════════════════════ #}
+{% elif tab == 'pengaturan' %}
+<div class="row g-3">
+  <div class="col-xl-8">
+    <div class="card">
+      <div class="card-header fw-semibold d-flex align-items-center">
+        <span><i class="bi bi-shop me-1"></i>Master toko ({{ master|length }})</span>
+        <form class="ms-auto d-flex gap-2" id="formMaster" onsubmit="Mapping.unggahMaster(event)">
+          <input type="file" class="form-control form-control-sm" name="berkas" accept=".xlsx" required style="max-width: 260px">
+          <button class="btn btn-sm btn-primary text-nowrap" type="submit"><i class="bi bi-upload me-1"></i>Impor MASTER TOKO + KEYWORD</button>
+        </form>
+      </div>
+      <div class="card-body p-0">
+        <p class="small text-muted px-3 pt-2 mb-2">
+          Dari sheet <b>MASTER TOKO</b> di <code>KEYWORD_DAN_MASTER_TOKO.xlsx</code>. Impor ulang tidak menghapus
+          alias yang Anda tambahkan. Alias dipisah <code>|</code>, contoh <code>INDO TECH DIGITAL | INDOTECH</code>.
+          Setelah disimpan, sumber aktif dibaca ulang otomatis.
+        </p>
+        {% if master %}
+        <div class="table-responsive" style="max-height: 65vh">
+          <table class="table table-sm mb-0 small">
+            <thead class="table-light"><tr><th>Platform</th><th>Nama resmi</th><th>Peran</th><th>URL</th><th style="width: 34%">Alias di template</th></tr></thead>
+            <tbody>
+            {% for m in master %}
+              <tr>
+                <td>{{ m.platform|capitalize }}</td>
+                <td>{{ m.nama }}</td>
+                <td>{% if m.peran == 'sendiri' %}<span class="badge bg-success">sendiri</span>{% else %}kompetitor{% endif %}</td>
+                <td><a href="{{ m.url }}" target="_blank" rel="noopener">{{ m.url|replace('https://', '') }}</a></td>
+                <td>
+                  <div class="input-group input-group-sm">
+                    <input class="form-control" id="alias{{ m.id }}" value="{{ m.alias|join(' | ') }}">
+                    <button class="btn btn-outline-primary" onclick="Mapping.simpanAlias({{ m.id }})" title="Simpan alias"><i class="bi bi-check-lg"></i></button>
+                  </div>
+                </td>
+              </tr>
+            {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="p-4 text-center text-muted small">Belum ada master toko. Impor berkas di atas.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="col-xl-4">
+    <div class="card mb-3">
+      <div class="card-header fw-semibold"><i class="bi bi-calendar-week me-1"></i>Alias jadwal → sheet</div>
+      <div class="card-body">
+        <p class="small text-muted">Nama merek di sheet JADWAL MAPPING yang berbeda dari nama sheet. Satu baris:
+          <code>NAMA DI JADWAL = NAMA SHEET</code>.</p>
+        <textarea class="form-control form-control-sm font-monospace" rows="6" id="aliasJadwal">{{ atur.alias_jadwal }}</textarea>
+        <button class="btn btn-sm btn-primary mt-2" onclick="Mapping.simpanAliasJadwal()"><i class="bi bi-save me-1"></i>Simpan</button>
+      </div>
+    </div>
+    <div class="card mb-3" id="koneksi">
+      <div class="card-header fw-semibold"><i class="bi bi-plug me-1"></i>Koneksi AI (Helipod, dipakai semua menu)</div>
+      <div class="card-body small">
+        <p class="text-muted mb-2">Sama dengan tombol <i>Pengaturan AI</i> di menu Leads. Kunci tidak pernah ditampilkan utuh.</p>
+        <label class="form-label mb-0">Base URL</label>
+        <input class="form-control form-control-sm mb-1" id="kBase">
+        <label class="form-label mb-0">Model</label>
+        <input class="form-control form-control-sm mb-1" id="kModel">
+        <label class="form-label mb-0">Kunci API</label>
+        <input class="form-control form-control-sm mb-2" id="kKunci" autocomplete="off" placeholder="hel_ai_…">
+        <button class="btn btn-sm btn-primary" onclick="Mapping.simpanKoneksi()"><i class="bi bi-save me-1"></i>Simpan</button>
+        <button class="btn btn-sm btn-outline-secondary" onclick="Mapping.tesKoneksi()"><i class="bi bi-lightning me-1"></i>Tes koneksi</button>
+        <div id="hasilTes" class="mt-2"></div>
+      </div>
+    </div>
+    <div class="card mb-3" id="tarif">
+      <div class="card-header fw-semibold"><i class="bi bi-cash-coin me-1"></i>Tarif token &amp; anggaran AI</div>
+      <div class="card-body small">
+        <p class="text-muted mb-2">Helipod tidak mengirim biaya per panggilan dan daftar modelnya tidak memuat harga.
+          Isi tarif dari dashboard Helipod untuk model <b>{{ koneksi.model }}</b>. Selama tarif kosong, AI tidak dipanggil
+          (anggaran tidak bisa dijaga) dan kasus ragu masuk REVIEW.</p>
+        <div class="row g-2">
+          <div class="col-4"><label class="form-label mb-0">Mata uang</label>
+            <select class="form-select form-select-sm" data-atur="tarif_mata_uang">
+              <option {% if atur.tarif_mata_uang == 'IDR' %}selected{% endif %}>IDR</option>
+              <option {% if atur.tarif_mata_uang == 'USD' %}selected{% endif %}>USD</option></select></div>
+          <div class="col-8"><label class="form-label mb-0">Kurs Rp per 1 USD (bila USD)</label>
+            <input class="form-control form-control-sm" data-atur="tarif_kurs_usd" value="{{ atur.tarif_kurs_usd }}"></div>
+          <div class="col-4"><label class="form-label mb-0">Input / 1 jt token</label>
+            <input class="form-control form-control-sm" data-atur="tarif_masuk_per_juta" value="{{ atur.tarif_masuk_per_juta }}"></div>
+          <div class="col-4"><label class="form-label mb-0">Output / 1 jt token</label>
+            <input class="form-control form-control-sm" data-atur="tarif_keluar_per_juta" value="{{ atur.tarif_keluar_per_juta }}"></div>
+          <div class="col-4"><label class="form-label mb-0">Input cache / 1 jt</label>
+            <input class="form-control form-control-sm" data-atur="tarif_cache_per_juta" value="{{ atur.tarif_cache_per_juta }}" placeholder="= input"></div>
+          <div class="col-4"><label class="form-label mb-0">Anggaran harian (Rp)</label>
+            <input class="form-control form-control-sm" data-atur="anggaran_ai_harian" value="{{ atur.anggaran_ai_harian }}"></div>
+          <div class="col-4"><label class="form-label mb-0">Bulanan (0 = tanpa)</label>
+            <input class="form-control form-control-sm" data-atur="anggaran_ai_bulanan" value="{{ atur.anggaran_ai_bulanan }}"></div>
+          <div class="col-4"><label class="form-label mb-0">Per proses (0 = tanpa)</label>
+            <input class="form-control form-control-sm" data-atur="anggaran_ai_proses" value="{{ atur.anggaran_ai_proses }}"></div>
+          <div class="col-6"><label class="form-label mb-0">Panggilan AI bersamaan (1–10)</label>
+            <input class="form-control form-control-sm" data-atur="ai_bersamaan" value="{{ atur.ai_bersamaan }}"></div>
+          <div class="col-6"><label class="form-label mb-0">Umur cache pencarian (jam)</label>
+            <input class="form-control form-control-sm" data-atur="umur_cache_jam" value="{{ atur.umur_cache_jam }}"></div>
+          <div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" data-atur="hindari_jam_sibuk" id="cSibuk" {% if atur.hindari_jam_sibuk == '1' %}checked{% endif %}>
+            <label class="form-check-label" for="cSibuk">Tunda AI di jam sibuk DeepSeek (Sen–Jum 08–11 &amp; 13–17 WIB)</label></div></div>
+        </div>
+        <div class="text-muted mt-2">Terpakai hari ini Rp {{ rp(biaya_hari_ini.biaya|round|int) }} ({{ biaya_hari_ini.n }} panggilan) ·
+          bulan ini Rp {{ rp(biaya_bulan_ini.biaya|round|int) }}.</div>
+      </div>
+    </div>
+    <div class="card mb-3" id="penjaga">
+      <div class="card-header fw-semibold"><i class="bi bi-shield-check me-1"></i>Penjaga harga</div>
+      <div class="card-body small">
+        <p class="text-muted mb-2">Harga di luar batas ini tidak ditulis; selnya kuning dan masuk REVIEW.</p>
+        <div class="row g-2">
+          <div class="col-6"><label class="form-label mb-0">Min × HARGA JUAL / median</label>
+            <input class="form-control form-control-sm" data-atur="penjaga_rasio_min" value="{{ atur.penjaga_rasio_min }}"></div>
+          <div class="col-6"><label class="form-label mb-0">Maks × HARGA JUAL / median</label>
+            <input class="form-control form-control-sm" data-atur="penjaga_rasio_maks" value="{{ atur.penjaga_rasio_maks }}"></div>
+          <div class="col-6"><label class="form-label mb-0">Berubah maks vs SAH terakhir</label>
+            <input class="form-control form-control-sm" data-atur="penjaga_ubah_maks" value="{{ atur.penjaga_ubah_maks }}"></div>
+          <div class="col-6"><label class="form-label mb-0">Min × MODAL</label>
+            <input class="form-control form-control-sm" data-atur="penjaga_modal_min" value="{{ atur.penjaga_modal_min }}"></div>
+        </div>
+      </div>
+    </div>
+    <button class="btn btn-sm btn-primary mb-3" onclick="Mapping.simpanAtur()"><i class="bi bi-save me-1"></i>Simpan tarif, anggaran &amp; penjaga</button>
+  </div>
+</div>
+
+<div class="card mt-3" id="konfirmasi">
+  <div class="card-header fw-semibold"><i class="bi bi-question-circle me-1"></i>KONFIRMASI ({{ konfirmasi|selectattr('terjawab')|list|length }}/{{ konfirmasi|length }} terjawab)
+    <small class="text-muted fw-normal">· keyword: {{ keyword.siap }} siap, {{ keyword.perlu }} menunggu jawaban</small></div>
+  <div class="card-body p-0">
+    {% if konfirmasi %}
+    <table class="table table-sm mb-0 small">
+      <thead class="table-light"><tr><th>Kode</th><th>Barang</th><th>Pertanyaan</th><th>Saran berkas</th><th class="text-end">Keyword</th><th style="width: 24%">Jawaban</th></tr></thead>
+      <tbody>
+      {% for q in konfirmasi %}
+        <tr class="{% if not q.terjawab %}table-warning{% endif %}">
+          <td class="fw-semibold">{{ q.kode }}</td>
+          <td>{{ q.barang }}</td>
+          <td>{{ q.pertanyaan }}{% if q.alasan %}<div class="text-muted">{{ q.alasan }}</div>{% endif %}</td>
+          <td>{{ q.saran }}</td>
+          <td class="text-end">{{ q.n_keyword }}</td>
+          <td><div class="input-group input-group-sm">
+            <input class="form-control" id="jawab{{ q.kode }}" value="{{ q.jawaban or '' }}" placeholder="mis. Pisahkan / Ya, sama">
+            <button class="btn btn-outline-primary" onclick="Mapping.jawab('{{ q.kode }}')" title="Simpan"><i class="bi bi-check-lg"></i></button></div>
+            {% if q.dijawab_oleh %}<div class="text-muted" style="font-size: .68rem">dari {{ q.dijawab_oleh }}{% if q.dijawab_pada %} · {{ q.dijawab_pada|replace('T', ' ') }}{% endif %}</div>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="p-3 text-muted small">Belum ada. Impor <code>KEYWORD_DAN_MASTER_TOKO.xlsx</code> (sheet KEYWORD &amp; KONFIRMASI ikut terbaca).</div>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  window.MAPPING = {{ {'sumber_id': sumber.id if sumber else None, 'tab': tab, 'struktur': struktur or {},
+                        'job_aktif': job_aktif, 'proses': (daftar_proses[0].id if daftar_proses else None),
+                        'mode': mode, 'set_uji': (daftar_set[0].id if daftar_set else None),
+                        'evaluasi': daftar_evaluasi}|tojson }};
+</script>
+<script src="/static/js/mapping.js"></script>
+{% endblock %}

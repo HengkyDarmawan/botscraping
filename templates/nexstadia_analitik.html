@@ -1,0 +1,270 @@
+{% extends "base.html" %}
+{% block title %}Analitik Pasar — Nexstadia{% endblock %}
+{% block page_title %}<i class="bi bi-graph-up-arrow text-success me-2"></i>Analitik Pasar Venue — Nexstadia{% endblock %}
+
+{% macro bar(n, maks, warna='#2b8a3e') -%}
+<div class="d-flex align-items-center gap-2">
+  <div class="flex-grow-1 bg-light rounded" style="height:8px">
+    <div class="rounded" style="height:8px;width:{{ ((n / maks * 100) if maks else 0)|round(0) }}%;background:{{ warna }}"></div>
+  </div>
+  <span class="small fw-semibold" style="min-width:2.5rem;text-align:right">{{ n }}</span>
+</div>
+{%- endmacro %}
+
+{% block content %}
+
+{% if not stats.total %}
+<div class="alert alert-info">
+  <i class="bi bi-info-circle me-1"></i>Belum ada data. Jalankan <a href="/nexstadia">Scraper Venue</a>
+  untuk beberapa kota dulu: halaman ini merangkum di mana peluang terbesar Nexstadia.
+</div>
+{% endif %}
+
+<div class="row g-3 mb-4">
+  {% for label, nilai, warna, link in [
+      ('Lead aktif', stats.total, '#2b8a3e', '/nexstadia/leads'),
+      ('Pemilik venue', stats.venue, '#1971c2', '/nexstadia/leads?venue=1'),
+      ('Venue booking manual', stats.manual, '#f08c00', '/nexstadia/leads?booking=Manual+%28WA%2Ftelepon%29&venue=1'),
+      ('Pakai platform pesaing', stats.pesaing, '#6741d9', '/nexstadia/leads?booking=Pakai+platform+pesaing'),
+      ('Prioritas Tinggi', stats.tinggi, '#e03131', '/nexstadia/leads?tier=Tinggi'),
+      ('Deal', stats.deal, '#2f9e44', '/nexstadia/leads?status=Deal')] %}
+  <div class="col-6 col-lg-2">
+    <a href="{{ link }}" class="text-decoration-none text-reset">
+      <div class="stat-card" style="border-left-color: {{ warna }}">
+        <div class="stat-num">{{ nilai }}</div>
+        <div class="stat-label">{{ label }}</div>
+      </div>
+    </a>
+  </div>
+  {% endfor %}
+</div>
+
+<!-- Kinerja BD -->
+<div class="card mb-4">
+  <div class="card-header bg-white d-flex justify-content-between align-items-center">
+    <span class="fw-bold"><i class="bi bi-people-fill text-success me-2"></i>Kinerja tim BD</span>
+    <a class="btn btn-outline-success btn-sm py-0" href="/nexstadia/leads?tab=siap&bd={{ '__belum__'|urlencode }}">Lead siap belum dibagi: {{ stats.siap_tanpa_bd }}</a>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0">
+      <thead class="table-light"><tr><th>BD</th><th class="text-end">Pegang</th><th class="text-end">Belum dihubungi</th>
+        <th class="text-end">Sudah dihubungi</th><th class="text-end">Membalas</th><th class="text-end">Demo / Trial</th>
+        <th class="text-end">Deal</th><th class="text-end">Follow-up jatuh tempo</th><th class="text-end">Konversi</th></tr></thead>
+      <tbody>
+        {% for b in kinerja_bd %}
+        <tr>
+          <td class="fw-semibold">{% if b.bd != '(belum dibagi)' %}<a class="text-decoration-none" href="/nexstadia/leads?bd={{ b.bd|urlencode }}">{{ b.bd }}</a>{% else %}<span class="text-muted">{{ b.bd }}</span>{% endif %}</td>
+          <td class="text-end">{{ b.total }}</td><td class="text-end">{{ b.belum }}</td>
+          <td class="text-end">{{ b.dihubungi }}</td><td class="text-end">{{ b.membalas }}</td>
+          <td class="text-end">{{ b.demo }}</td><td class="text-end fw-bold text-success">{{ b.deal }}</td>
+          <td class="text-end">{% if b.fu %}<span class="badge bg-danger">{{ b.fu }}</span>{% else %}0{% endif %}</td>
+          <td class="text-end">{{ ((b.deal / b.dihubungi * 100)|round(1)) if b.dihubungi else 0 }}%</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9" class="text-center text-muted py-3">Belum ada lead yang dibagi ke BD.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Peluang per kota -->
+<div class="card mb-4">
+  <div class="card-header bg-white d-flex justify-content-between align-items-center">
+    <span class="fw-bold"><i class="bi bi-geo-alt-fill text-success me-2"></i>Peluang per kota</span>
+    <small class="text-muted">Diurutkan dari lead prioritas Tinggi yang <strong>belum dihubungi</strong></small>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm table-hover align-middle mb-0">
+      <thead class="table-light">
+        <tr><th>Kota</th><th class="text-end">Lead</th><th class="text-end">Venue</th>
+          <th class="text-end">Tinggi</th><th class="text-end" title="Prioritas Tinggi & belum dihubungi">Siap dihubungi</th>
+          <th class="text-end">Booking manual</th><th class="text-end">Pakai pesaing</th>
+          <th class="text-end">Deal</th><th class="text-end">Skor rata-rata</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for k in a.per_kota %}
+        <tr>
+          <td class="fw-semibold">{{ k.kota }}</td>
+          <td class="text-end">{{ k.total }}</td>
+          <td class="text-end">{{ k.venue }}</td>
+          <td class="text-end">{{ k.tinggi }}</td>
+          <td class="text-end"><span class="badge {% if k.siap %}bg-danger{% else %}bg-secondary-subtle text-secondary-emphasis{% endif %}">{{ k.siap }}</span></td>
+          <td class="text-end">{{ k.manual }}{% if k.venue %} <small class="text-muted">({{ (k.manual / k.venue * 100)|round(0)|int }}%)</small>{% endif %}</td>
+          <td class="text-end">{{ k.pesaing }}</td>
+          <td class="text-end">{{ k.deal }}</td>
+          <td class="text-end">{{ k.skor|int }}</td>
+          <td class="text-end">
+            {% if k.kota != '(kosong)' %}
+            <a class="btn btn-outline-success btn-sm py-0" href="/nexstadia/leads?kota={{ k.kota|urlencode }}&tier=Tinggi&tab=belum">Buka</a>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="10" class="text-center text-muted py-4">Belum ada data.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card-footer bg-white small text-muted">
+    Kolom "Kota" diambil dari Google Maps; bila kosong, dipakai area pencarian.
+  </div>
+</div>
+
+<div class="row g-4 mb-4">
+  <div class="col-lg-4">
+    <div class="card h-100">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-calendar-check text-success me-2"></i>Cara booking venue saat ini</div>
+      <div class="card-body">
+        {% set maks = (a.booking|map(attribute='n')|max) if a.booking else 0 %}
+        {% for r in a.booking %}
+        <div class="mb-2">
+          <a class="small text-decoration-none" href="/nexstadia/leads?booking={{ r.nama|urlencode }}">{{ r.nama }}</a>
+          {{ bar(r.n, maks, '#f08c00' if r.nama.startswith('Manual') else '#6741d9' if 'pesaing' in r.nama else '#2b8a3e') }}
+        </div>
+        {% else %}<div class="text-muted small">Belum ada data.</div>{% endfor %}
+        <div class="form-text mt-2" style="font-size:.72rem">Manual &amp; link-in-bio = pasar terbesar.
+          Pengguna pesaing = sudah melek digital, pitch ke brand &amp; data pelanggan milik venue.</div>
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-4">
+    <div class="card h-100">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-diagram-3 text-primary me-2"></i>Platform pesaing terdeteksi</div>
+      <div class="card-body">
+        {% set maks = (a.pesaing|map(attribute=1)|max) if a.pesaing else 0 %}
+        {% for nama, n in a.pesaing %}
+        <div class="mb-2">
+          <a class="small text-decoration-none" href="/nexstadia/leads?pesaing={{ nama|urlencode }}">{{ nama }}</a>
+          {{ bar(n, maks, '#6741d9') }}
+        </div>
+        {% else %}<div class="text-muted small">Belum ada venue yang terdeteksi memakai platform lain.</div>{% endfor %}
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-4">
+    <div class="card h-100">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-box-seam text-success me-2"></i>Paket disarankan</div>
+      <div class="card-body">
+        {% set maks = (a.paket|map(attribute='n')|max) if a.paket else 0 %}
+        {% for r in a.paket if r.nama != '-' %}
+        <div class="mb-2">
+          <a class="small text-decoration-none" href="/nexstadia/leads?paket={{ r.nama|urlencode }}">{{ r.nama }}</a>
+          {{ bar(r.n, maks) }}
+        </div>
+        {% else %}<div class="text-muted small">Belum ada data.</div>{% endfor %}
+        <hr>
+        <div class="fw-semibold small mb-2">Prioritas</div>
+        {% set maks = (a.tier|map(attribute='n')|max) if a.tier else 0 %}
+        {% for r in a.tier %}
+        <div class="mb-2"><span class="small">{{ r.nama }}</span>
+          {{ bar(r.n, maks, '#e03131' if r.nama == 'Tinggi' else '#f59f00' if r.nama == 'Sedang' else '#adb5bd') }}</div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="row g-4 mb-4">
+  <div class="col-lg-4">
+    <div class="card h-100">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-tags text-success me-2"></i>Segmen</div>
+      <div class="card-body">
+        {% set maks = (a.segmen|map(attribute='n')|max) if a.segmen else 0 %}
+        {% for r in a.segmen %}
+        <div class="mb-2">
+          <a class="small text-decoration-none" href="/nexstadia/leads?segmen={{ r.nama|urlencode }}">{{ r.nama }}</a>
+          {{ bar(r.n, maks) }}
+        </div>
+        {% else %}<div class="text-muted small">Belum ada data.</div>{% endfor %}
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-4">
+    <div class="card h-100">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-dribbble text-success me-2"></i>Cabor terdeteksi</div>
+      <div class="card-body">
+        {% set maks = (a.cabor|map(attribute=1)|max) if a.cabor else 0 %}
+        {% for nama, n in a.cabor %}
+        <div class="mb-2"><span class="small">{{ nama }}</span>{{ bar(n, maks) }}</div>
+        {% else %}<div class="text-muted small">Belum ada data.</div>{% endfor %}
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-4">
+    <div class="card h-100">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-funnel text-success me-2"></i>Corong penjualan</div>
+      <div class="card-body">
+        {% set maks = (a.corong|map(attribute='n')|max) if a.corong else 0 %}
+        {% for r in a.corong %}
+        <div class="mb-2">
+          <a class="small text-decoration-none" href="/nexstadia/leads?status={{ r.nama|urlencode }}">{{ r.nama }}</a>
+          {{ bar(r.n, maks, '#2f9e44' if r.nama == 'Deal' else '#1971c2') }}
+        </div>
+        {% else %}<div class="text-muted small">Belum ada data.</div>{% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Matriks kota × segmen -->
+{% if a.kota_atas %}
+<div class="card mb-4">
+  <div class="card-header bg-white fw-bold"><i class="bi bi-grid-3x3 text-success me-2"></i>Peta kota × segmen venue (10 kota teratas)</div>
+  <div class="table-responsive">
+    {% set nilai_maks = [] %}
+    {% for kota in a.kota_atas %}{% for seg in segmen_venue %}{% set _ = nilai_maks.append(a.matriks.get(kota, {}).get(seg, 0)) %}{% endfor %}{% endfor %}
+    {% set puncak = (nilai_maks|max) or 1 %}
+    <table class="table table-sm table-bordered mb-0" style="font-size:.78rem">
+      <thead class="table-light">
+        <tr><th>Kota</th>{% for seg in segmen_venue %}<th class="text-center">{{ seg }}</th>{% endfor %}</tr>
+      </thead>
+      <tbody>
+        {% for kota in a.kota_atas %}
+        <tr>
+          <td class="fw-semibold text-nowrap">{{ kota }}</td>
+          {% for seg in segmen_venue %}
+          {% set n = a.matriks.get(kota, {}).get(seg, 0) %}
+          <td class="heat" style="background: rgba(43,138,62,{{ (n / puncak * 0.75)|round(2) if n else 0 }}); {% if n / puncak > 0.5 %}color:#fff{% endif %}">
+            {% if n %}<a class="text-reset text-decoration-none" href="/nexstadia/leads?kota={{ kota|urlencode }}&segmen={{ seg|urlencode }}">{{ n }}</a>{% else %}<span class="text-muted">·</span>{% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card-footer bg-white small text-muted">Sel kosong di kota besar = belum dipanen. Jalankan scraper untuk segmen &amp; kota itu.</div>
+</div>
+{% endif %}
+
+<!-- Cakupan pencarian -->
+<div class="card">
+  <div class="card-header bg-white d-flex justify-content-between align-items-center">
+    <span class="fw-bold"><i class="bi bi-search text-success me-2"></i>Cakupan pencarian (kata kunci × wilayah)</span>
+    <small class="text-muted">{{ a.cakupan|length }} kombinasi terakhir</small>
+  </div>
+  <div class="table-responsive" style="max-height:420px">
+    <table class="table table-sm table-hover mb-0" style="font-size:.8rem">
+      <thead class="table-light" style="position:sticky;top:0">
+        <tr><th>Kata kunci</th><th>Wilayah</th><th class="text-end">Kali dijalankan</th>
+          <th class="text-end">Listing ditemukan</th><th class="text-end">Lead baru</th><th>Terakhir</th></tr>
+      </thead>
+      <tbody>
+        {% for c in a.cakupan %}
+        <tr>
+          <td>{{ c.keyword }}</td><td>{{ c.area }}</td>
+          <td class="text-end">{{ c.kali }}</td><td class="text-end">{{ c.ditemukan or 0 }}</td>
+          <td class="text-end">{{ c.baru or 0 }}</td><td class="text-nowrap text-muted">{{ c.terakhir }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="text-center text-muted py-4">Belum ada pencarian.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card-footer bg-white small text-muted">
+    Lead baru kecil berulang kali = wilayah itu sudah jenuh untuk kata kunci tersebut. Pindah ke kota/kecamatan sebelahnya.
+  </div>
+</div>
+{% endblock %}

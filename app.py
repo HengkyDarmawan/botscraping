@@ -60,6 +60,13 @@ _SUMBER_DIPANTAU = (
     "scrapers/kualitas.py", "scrapers/kontak.py", "scrapers/pesan_web.py",
     "scrapers/docx_inti.py", "scrapers/dokumen_buat.py",
     "dokumen_db.py", "dokumen_routes.py",
+    "scrapers/nexstadia.py", "db_nexstadia.py", "nexstadia_routes.py",
+    "scrapers/nexaevent.py", "scrapers/threads.py", "db_nexaevent.py", "nexaevent_routes.py",
+    "db_mapping.py", "mapping_routes.py", "mapping/excel_baca.py", "mapping/excel_tulis.py",
+    "mapping/teks.py", "mapping/konfigurasi.py", "mapping/keyword.py", "mapping/ai.py",
+    "mapping/cocok.py", "mapping/ambil_harga.py", "mapping/proses.py", "mapping/set_uji.py", "mapping/perubahan.py",
+    "mapping/prompt/prompt_a_v1.txt", "mapping/prompt/prompt_a_v2.txt", "mapping/prompt/prompt_b_v1.txt", "scrapers/helipod.py",
+    "ai_routes.py", "scrapers/validasi_ai.py",
 )
 
 
@@ -325,6 +332,10 @@ JENIS_BERKAS = {
     "pricing-export": ("Export Price Comparison", "badge-pricing"),
     "komponen": ("Komponen", "badge-komponen"),
     "komponen-export": ("Export Komponen", "badge-komponen"),
+    "nexstadia": ("Nexstadia", "badge-nexstadia"),
+    "nexstadia-export": ("Export Nexstadia", "badge-nexstadia"),
+    "nexaevent": ("Nexa Event", "badge-nexaevent"),
+    "nexaevent-export": ("Export Nexa Event", "badge-nexaevent"),
 }
 
 
@@ -348,8 +359,12 @@ def dashboard():
             **_jenis(f.name),
         })
     import db_komponen
+    import db_nexaevent
+    import db_nexstadia
     return render_template("dashboard.html", recent=recent, stats=db.stats(),
                            stats_komponen=db_komponen.stats(),
+                           stats_nexstadia=db_nexstadia.stats(),
+                           stats_nexaevent=db_nexaevent.stats(),
                            backup_info=backup.terakhir())
 
 
@@ -406,9 +421,9 @@ def gmaps():
 
 @app.route("/gmaps/run", methods=["POST"])
 def gmaps_run():
-    from scrapers.gmaps import run_scrape
+    from scrapers.gmaps import run_scrape_webdev
     job_id = _new_job()
-    _jalankan(job_id, run_scrape, request.json, "Scraping Google Maps", jenis="gmaps")
+    _jalankan(job_id, run_scrape_webdev, request.json, "Scraping Google Maps", jenis="gmaps")
     return jsonify({"job_id": job_id})
 
 
@@ -467,9 +482,9 @@ def gmaps_lanjutkan():
         if body.get(rahasia):
             params[rahasia] = body[rahasia]
 
-    from scrapers.gmaps import run_scrape
+    from scrapers.gmaps import run_scrape_webdev
     job_id = _new_job()
-    _jalankan(job_id, run_scrape, params, "Lanjutan scraping Google Maps", jenis="gmaps")
+    _jalankan(job_id, run_scrape_webdev, params, "Lanjutan scraping Google Maps", jenis="gmaps")
     return jsonify({"ok": True, "job_id": job_id, "sisa_target": len(sisa)})
 
 
@@ -588,6 +603,50 @@ def pricing_stores_delete():
     store_id = (request.json or {}).get("id", "")
     ok = delete_store(store_id)
     return jsonify({"ok": ok})
+
+
+# ─── Grup toko + saran kata kunci ─────────────────────────────────────────────
+
+@app.route("/pricing/grup", methods=["GET"])
+def pricing_grup_list():
+    from scrapers.pricing import grup_list
+    return jsonify({"ok": True, "grup": grup_list()})
+
+
+@app.route("/pricing/grup", methods=["POST"])
+def pricing_grup_simpan():
+    """Simpan grup baru (tanpa id) atau perbarui grup yang ada (dengan id)."""
+    from scrapers.pricing import grup_simpan
+    data = request.json or {}
+    try:
+        grup = grup_simpan(data.get("nama", ""), data.get("store_ids") or [],
+                           data.get("kata_kunci") or [], grup_id=data.get("id"))
+        return jsonify({"ok": True, "grup": grup})
+    except Exception as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+
+
+@app.route("/pricing/grup/hapus", methods=["POST"])
+def pricing_grup_hapus():
+    data = request.json or {}
+    try:
+        ok = db.mp_grup_hapus(data.get("id"))
+    except (TypeError, ValueError):
+        ok = False
+    return jsonify({"ok": ok})
+
+
+@app.route("/pricing/grup/saran", methods=["POST"])
+def pricing_grup_saran():
+    """Saran kata kunci dari judul produk tersimpan — tanpa membuka browser."""
+    from scrapers.pricing import saran_kata_kunci
+    data = request.json or {}
+    try:
+        return jsonify(saran_kata_kunci(data.get("nama", ""),
+                                        data.get("store_ids") or [],
+                                        data.get("kata_kunci") or []))
+    except Exception as e:
+        return jsonify({"ok": False, "error": f"{type(e).__name__}: {e}"}), 500
 
 
 # ─── Cek Harga ────────────────────────────────────────────────────────────────
@@ -964,6 +1023,8 @@ def _filter_dari_request(sumber=None):
         "kanal": s("kanal"),
         "tab": s("tab") if s("tab") != "semua" else None,
         "verif": s("verif"),
+        "ai": s("ai"),
+        "hasil_kontak": s("hasil_kontak"),
         "follow_up": str(a.get("fu")) == "1",
         # Tab "Sudah Dikontak" paling berguna diurutkan dari kontak terakhir.
         "urut": a.get("urut") or ("dihubungi" if s("tab") == "sudah" else "skor_pembeli"),
@@ -1006,9 +1067,24 @@ def leads():
     # Siapkan tautan WhatsApp berisi pesan pembuka yang sudah dirakit per lead —
     # inilah yang mengubah tabel data jadi alat penjualan. Teksnya dari template
     # yang diedit user di "Pengaturan pesan".
+    import ai_routes
     atur = _pengaturan_pesan()
     for r in rows:
         _siapkan_baris(r, atur)
+        ai_routes.siapkan_baris(r)
+    opsi_kota = db.nilai_unik("kota")
+    target = [
+        ai_routes.pilih("tab", "Status kontak", [
+            ("belum", "Belum dikontak"), ("sudah", "Sudah dikontak"), ("fu", "Follow-up hari ini"),
+            ("dipin", "Dipin"), ("verif", "Belum diverifikasi manual")]),
+        ai_routes.kontak_target(),
+        ai_routes.pilih("jasa", "Jasa utama", db.nilai_unik("jasa_utama")),
+        ai_routes.pilih("kota", "Kota", opsi_kota),
+        ai_routes.pilih("tier", "Prioritas", list(URUTAN_TIER), lebar=4),
+        ai_routes.pilih("website", "Website", [("ada", "Punya"), ("tidak", "Tanpa")], lebar=4),
+        ai_routes.angka("skor_min", "Skor min"),
+        ai_routes.pilih("status", "Status CRM", STATUS_PILIHAN, lebar=12),
+    ]
 
     total_halaman = max((total + per_halaman - 1) // per_halaman, 1)
     return render_template(
@@ -1018,13 +1094,14 @@ def leads():
         args={k: v for k, v in request.args.items() if k not in ("hal", "kosong")},
         tabs=db.TAB_LEADS_WEB, tab_aktif=filters["tab"] or "semua",
         jumlah_tab=db.hitung_tab_leads(**filters),
-        opsi_kota=db.nilai_unik("kota"),
+        opsi_kota=opsi_kota,
         opsi_tier=[t for t in URUTAN_TIER],
         opsi_jasa=db.nilai_unik("jasa_utama"),
         opsi_area=db.nilai_unik("area_pencarian"),
         opsi_status=STATUS_PILIHAN,
         stats=db.stats(),
         kosong=request.args.get("kosong") == "1",
+        **ai_routes.konteks("webdev", target, ("q", "area", "run", "kanal", "ai", "verif")),
     )
 
 
@@ -1353,11 +1430,44 @@ import komponen_routes  # noqa: E402
 komponen_routes.pasang(app, _new_job, _jalankan, job_berjalan)
 
 
+# ─── Menu Nexstadia (venue olahraga) ─────────────────────────────────────────
+
+import nexstadia_routes  # noqa: E402
+
+nexstadia_routes.pasang(app, _new_job, _jalankan, job_berjalan)
+
+
+# ─── Menu Nexa Event (vendor acara: Google Maps + Threads) ───────────────────
+
+import nexaevent_routes  # noqa: E402
+
+nexaevent_routes.pasang(app, _new_job, _jalankan, job_berjalan)
+
+
+# ─── Validasi & cleansing AI (semua menu leads) ──────────────────────────────
+
+import ai_routes  # noqa: E402
+
+ai_routes.pasang(app, _new_job, _jalankan, job_berjalan, parser_filter={
+    "webdev": _filter_dari_request,
+    "komponen": komponen_routes._filter,
+    "nexstadia": nexstadia_routes._filter,
+    "nexaevent": nexaevent_routes._filter,
+})
+
+
 # ─── Menu Dokumen & Surat ─────────────────────────────────────────────────────
 
 import dokumen_routes  # noqa: E402
 
 dokumen_routes.pasang(app)
+
+
+# ─── Menu Mapping Harga (Distributor Komponen) ───────────────────────────────
+
+import mapping_routes  # noqa: E402
+
+mapping_routes.pasang(app, _new_job, _jalankan, job_berjalan)
 
 
 # ─── Run ──────────────────────────────────────────────────────────────────────

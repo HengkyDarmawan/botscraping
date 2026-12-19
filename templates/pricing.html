@@ -87,21 +87,50 @@
         <!-- ── Keyword untuk mode Keyword + Toko ── -->
         <div id="sectionKwToko" style="display:none">
           <div class="mb-3">
-            <label class="form-label">Keyword Produk <span class="text-danger">*</span></label>
-            <input type="text" id="kwToko" class="form-control" placeholder="mis. rtx 5060, ram ddr5 16gb"
+            <label class="form-label">Kata Kunci Produk <span class="text-danger">*</span></label>
+            <input type="text" id="kwToko" class="form-control" placeholder="mis. rtx, 5090, rx 9070"
                    onkeydown="if(event.key==='Enter') runPricing()">
-            <div class="form-text">Dicari lewat <strong>pencarian di dalam</strong> tiap toko yang dicentang
-              (bukan hanya halaman depan toko). Tulis seperti di marketplace — tidak harus persis sama dengan judul produk.</div>
+            <div class="form-text">Boleh <strong>beberapa kata kunci dipisah koma</strong> — semuanya dijalankan
+              di tiap toko dalam satu run & satu file. Produk yang sudah didapat kata kunci sebelumnya
+              tidak diproses lagi. Dicari lewat <strong>pencarian di dalam</strong> toko, jadi tidak harus
+              persis sama dengan judul produk.</div>
+            <div id="saranBox" class="mt-2" style="display:none"></div>
           </div>
         </div>
 
         <!-- ── MODE TOKO / KEYWORD+TOKO (daftar toko) ── -->
         <div id="sectionToko" style="display:none">
+          <!-- Grup toko: pilih grup = centang tokonya + isi kata kuncinya -->
+          <div class="p-2 bg-light rounded border mb-2">
+            <label class="form-label small mb-1"><i class="bi bi-collection me-1"></i>Grup Toko
+              <i class="bi bi-info-circle text-muted"
+                 title="Mis. grup 'VGA' berisi toko-toko yang menjual VGA beserta kata kuncinya. Memilih grup langsung mencentang tokonya dan mengisi kata kuncinya."></i></label>
+            <div class="d-flex gap-1 mb-1">
+              <select id="grupPilih" class="form-select form-select-sm" onchange="pilihGrup(this.value)">
+                <option value="">— tanpa grup —</option>
+              </select>
+              <button class="btn btn-sm btn-outline-danger" type="button" id="grupHapusBtn"
+                      title="Hapus grup ini" onclick="hapusGrup()" disabled><i class="bi bi-trash"></i></button>
+            </div>
+            <div class="d-flex flex-wrap gap-1">
+              <button class="btn btn-sm btn-outline-success" type="button" onclick="simpanGrupBaru()">
+                <i class="bi bi-plus-lg me-1"></i>Simpan sebagai grup</button>
+              <button class="btn btn-sm btn-outline-primary" type="button" id="grupPerbaruiBtn"
+                      onclick="perbaruiGrup()" disabled title="Simpan toko tercentang + kata kunci sekarang ke grup ini">
+                <i class="bi bi-save me-1"></i>Perbarui</button>
+              <button class="btn btn-sm btn-outline-warning" type="button" onclick="saranKataKunci()"
+                      title="Saran kata kunci dari judul produk yang sudah tersimpan">
+                <i class="bi bi-lightbulb me-1"></i>Saran kata kunci</button>
+            </div>
+            <div id="grupStatus" class="small mt-1"></div>
+          </div>
+
           <div class="d-flex justify-content-between align-items-center mb-2">
             <label class="form-label mb-0">Pilih Toko <small class="text-muted">(bisa lebih dari 1)</small></label>
             <button class="btn btn-sm btn-outline-primary" type="button" onclick="loadStores()">
               <i class="bi bi-arrow-clockwise"></i></button>
           </div>
+          <div id="storeHead" class="d-flex flex-wrap align-items-center gap-2 small mb-1"></div>
           <div id="storeList" class="border rounded p-2 mb-2" style="max-height:240px; overflow-y:auto">
             <div class="text-muted small">Memuat daftar toko...</div>
           </div>
@@ -200,6 +229,17 @@
         <div class="mb-3">
           <label class="form-label">Max Produk per Sumber/Toko</label>
           <input type="number" id="maxPriceResults" class="form-control" value="20" min="5" max="100">
+          <div id="semuaWrap" style="display:none">
+            <div class="form-check mt-1">
+              <input class="form-check-input" type="checkbox" id="semuaProduk" onchange="toggleSemua(this)">
+              <label class="form-check-label" for="semuaProduk">
+                <strong>Semua produk yang cocok</strong> (lintas halaman)</label>
+            </div>
+            <div id="semuaInfo" class="form-text" style="display:none; font-size:.72rem">
+              Semua halaman dibaca sampai habis (pengaman 2000 per toko per kata kunci). Untuk banyak
+              toko bisa makan <strong>puluhan menit</strong>; jeda anti-blokir tetap berlaku. Baca varian
+              tetap dibatasi 15 produk per toko (satu varian = satu halaman produk).</div>
+          </div>
         </div>
 
         <div class="form-check form-switch mb-3">

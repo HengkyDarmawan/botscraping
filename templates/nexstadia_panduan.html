@@ -1,0 +1,178 @@
+{% extends "base.html" %}
+{% block title %}Panduan BD — Nexstadia{% endblock %}
+{% block page_title %}<i class="bi bi-journal-check text-success me-2"></i>Panduan BD — Prospek Venue Nexstadia{% endblock %}
+
+{% block content %}
+<div class="row g-3 mb-4">
+  {% for label, nilai, warna, link in [
+      ('Antrean Siap BD', stats.siap, '#1971c2', '/nexstadia/leads?tab=siap'),
+      ('Siap, belum dibagi', stats.siap_tanpa_bd, '#e03131', '/nexstadia/leads?tab=siap&bd=__belum__'),
+      ('Follow-up hari ini', stats.follow_up_hari_ini, '#fd7e14', '/nexstadia/leads?tab=fu&urut=follow_up'),
+      ('Deal', stats.deal, '#2f9e44', '/nexstadia/leads?status=Deal')] %}
+  <div class="col-6 col-lg-3">
+    <a href="{{ link }}" class="text-decoration-none text-reset">
+      <div class="stat-card" style="border-left-color: {{ warna }}">
+        <div class="stat-num">{{ nilai }}</div><div class="stat-label">{{ label }}</div>
+      </div>
+    </a>
+  </div>
+  {% endfor %}
+</div>
+
+{% if not tim_bd %}
+<div class="alert alert-warning"><i class="bi bi-exclamation-triangle me-1"></i>Tim BD belum diisi. Admin: buka
+  <a href="/nexstadia/leads">Leads Venue</a> → <strong>Pengaturan</strong> → isi "Tim BD" (Nama | 08xx | email).</div>
+{% endif %}
+
+<div class="row g-4">
+  <div class="col-lg-6">
+    <div class="card mb-4">
+      <div class="card-header bg-success text-white fw-bold"><i class="bi bi-list-ol me-2"></i>Alur kerja harian BD</div>
+      <div class="card-body small">
+        <ol class="mb-0 ps-3">
+          <li class="mb-2"><strong>Pilih nama Anda</strong> di bar "Saya BD" (halaman Leads). Pilihan disimpan di browser.</li>
+          <li class="mb-2"><strong>Kerjakan follow-up dulu</strong>: tombol <em>Follow-up saya hari ini</em>. Lead yang sudah
+            dihubungi paling mudah dikonversi.</li>
+          <li class="mb-2"><strong>Ambil lead baru</strong> dari <a href="/nexstadia/leads?tab=siap">Antrean Siap BD</a>.
+            Centang, lalu <em>Klaim terpilih</em>, atau minta admin <em>Bagi rata ke tim</em>.
+            Klaim secukupnya untuk hari ini (mis. 20-30), jangan menimbun.</li>
+          <li class="mb-2"><strong>Baca kolom Peluang</strong> sebelum menghubungi: cara booking sekarang, pesaing, paket
+            disarankan, sinyal F&amp;B/turnamen. Pakai tabel di kanan untuk sudut pitch.</li>
+          <li class="mb-2"><strong>Kirim WA</strong> lewat tombol <em>WA</em>: pesan sudah terisi nama venue, masalah, dan fitur
+            yang relevan. Edit seperlunya supaya terasa personal, lalu <em>Tandai WA Terkirim</em>.
+            Jadwal follow-up H+{{ fu1 }} dan H+{{ fu2 }} terisi otomatis.</li>
+          <li class="mb-2"><strong>Catat hasil</strong> di kolom status &amp; catatan (nama owner, jumlah lapangan, keberatan).
+            Ada balasan → <em>Membalas</em>; janji demo → <em>Demo Dijadwalkan</em>; coba gratis → <em>Trial / Voucher</em>.</li>
+          <li><strong>Tutup lead</strong> dengan jelas: <em>Deal</em>, <em>Tidak Tertarik</em>, atau <em>Jangan Hubungi</em>
+            (bila minta tidak dihubungi lagi).</li>
+        </ol>
+      </div>
+    </div>
+
+    <div class="card mb-4">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-shield-check text-success me-2"></i>Apa arti "Siap BD"?</div>
+      <div class="card-body small">
+        <p>Lead masuk antrean BD hanya bila lolos semua pemeriksaan ini (otomatis setelah setiap run scraping):</p>
+        <ul class="ps-3 mb-2">
+          <li>Pemilik <strong>venue</strong> (bukan klub, EO, toko, atau kontraktor; itu dikelola terpisah sebagai mitra).</li>
+          <li>Ada <strong>WhatsApp seluler</strong> atau <strong>email yang domainnya hidup</strong> (dicek MX).</li>
+          <li>Venue <strong>buka</strong>, bukan fasilitas umum/sekolah, nama tidak generik, dan listing terbukti aktif
+            (punya ulasan, Instagram, atau website).</li>
+          <li><strong>Satu nomor WA = satu lead.</strong> Cabang/listing ganda dengan nomor sama ditahan; yang tersisa adalah
+            listing dengan skor tertinggi atau yang sudah dipegang BD.</li>
+          <li>Skor minimal <strong>{{ skor_min }}</strong>, belum memakai Nexstadia, dan status bukan
+            Tidak Tertarik / Jangan Hubungi.</li>
+        </ul>
+        <p class="mb-0 text-muted">Lead yang ditahan tetap terlihat di "Semua Leads Venue" dengan alasannya (teks merah
+          "Ditahan: ..."). Bila datanya Anda lengkapi lewat Edit, lead dinilai ulang otomatis.</p>
+      </div>
+    </div>
+
+    <div class="card mb-4">
+      <div class="card-header bg-danger text-white fw-bold"><i class="bi bi-exclamation-octagon me-2"></i>Aturan aman (wajib)</div>
+      <div class="card-body small">
+        <ul class="ps-3 mb-0">
+          <li class="mb-1"><strong>Jangan broadcast.</strong> Kirim satu per satu dan personal. Untuk nomor WA baru, batasi
+            ±30-40 chat pertama per hari per nomor supaya nomor tidak diblokir WhatsApp.</li>
+          <li class="mb-1"><strong>Jam kirim</strong> 09.00-16.00. Venue paling sibuk sore-malam; pesan di jam itu
+            sering tenggelam.</li>
+          <li class="mb-1"><strong>Maksimal 3 kontak</strong> per lead (pembuka, FU 1, FU 2). Tidak ada balasan → Tidak Tertarik.</li>
+          <li class="mb-1"><strong>Hormati penolakan.</strong> Bila diminta berhenti: ubah status ke <em>Jangan Hubungi</em>.
+            Lead ini otomatis tidak ikut export dan tidak masuk antrean lagi.</li>
+          <li class="mb-1"><strong>Jangan menghubungi lead milik BD lain.</strong> Sistem memberi peringatan; koordinasikan dulu.</li>
+          <li class="mb-1"><strong>Data hanya untuk prospek Nexstadia.</strong> Jangan dibagikan ke pihak lain atau diunggah ke
+            alat lain tanpa izin admin (UU PDP).</li>
+          <li><strong>Jangan menjanjikan</strong> harga, diskon, atau fitur di luar yang tertera di
+            <a href="https://nexstadia.com/pricing" target="_blank" rel="noopener">nexstadia.com/pricing</a>.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="card mb-4">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-bullseye text-success me-2"></i>Sudut pitch per cara booking</div>
+      <div class="table-responsive">
+        <table class="table table-sm mb-0 small align-middle">
+          <thead class="table-light"><tr><th style="width:28%">Cara booking</th><th>Sudut pitch</th><th style="width:32%">Pertanyaan pembuka</th></tr></thead>
+          <tbody>
+            <tr><td><span class="booking-badge booking-manual">Manual (WA/telepon)</span></td>
+              <td>Booking 24 jam tanpa admin, cek slot kosong langsung, DP/lunas via QRIS/VA. Tidak ada jadwal bentrok.</td>
+              <td>"Berapa banyak chat booking yang masuk per hari, dan siapa yang membalas di malam hari?"</td></tr>
+            <tr><td><span class="booking-badge booking-seadanya">Link-in-bio / Form</span></td>
+              <td>Sudah ingin otomatis, tinggal satu langkah: slot real-time + pembayaran otomatis.</td>
+              <td>"Setelah form diisi, konfirmasi dan pembayarannya masih dicek manual?"</td></tr>
+            <tr><td><span class="booking-badge booking-webtanpa">Website tanpa booking</span></td>
+              <td>Website sudah ada; tambahkan halaman booking ber-brand venue sendiri (paket Brand Mandiri: domain sendiri).</td>
+              <td>"Pengunjung website sekarang diarahkan ke mana untuk booking?"</td></tr>
+            <tr><td><span class="booking-badge booking-pesaing">Pakai platform pesaing</span></td>
+              <td>Jangan menjelekkan pesaing. Tekankan web booking ber-brand sendiri, <strong>data pelanggan tetap milik venue</strong>,
+                plus POS, buku kas, dan turnamen dalam satu panel.</td>
+              <td>"Data pelanggan &amp; riwayat booking sekarang bisa Anda unduh sendiri?"</td></tr>
+            <tr><td><span class="booking-badge booking-websendiri">Website + booking sendiri</span></td>
+              <td>Bukan prioritas. Bila dihubungi: POS kasir (F&amp;B, biliar), modul turnamen, laporan harian.</td>
+              <td>"Kasir F&amp;B dan sewa lapangan masih dicatat terpisah?"</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card-footer bg-white small text-muted">
+        Sinyal tambahan: <strong>F&amp;B / Biliar</strong> → POS terpadu · <strong>Turnamen</strong> → bracket &amp; live score ·
+        <strong>Member</strong> → paket langganan · <strong>≥2 cabang</strong> → Brand Mandiri (s.d. 5 cabang) / Custom.
+      </div>
+    </div>
+
+    <div class="card mb-4">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-chat-square-quote text-success me-2"></i>Menjawab keberatan</div>
+      <div class="card-body small">
+        <dl class="mb-0">
+          <dt>"Pelanggan kami sudah biasa booking lewat WA."</dt>
+          <dd>WA tetap bisa dipakai. Nexstadia menambah jalur booking yang jalan saat admin tidur; pelanggan lama tidak dipaksa pindah.</dd>
+          <dt>"Kami sudah pakai aplikasi lain."</dt>
+          <dd>Tidak perlu langsung berhenti. Bedanya: halaman booking atas nama venue sendiri, data pelanggan milik venue,
+            dan kasir + buku kas + turnamen di satu tempat. Tawarkan demo 15 menit untuk membandingkan.</dd>
+          <dt>"Mahal / belum ada anggaran."</dt>
+          <dd>Lisensi tahunan (lihat paket di bawah); bandingkan dengan satu-dua slot kosong yang tidak terjual per minggu.
+            Bila admin memberi kode voucher subsidi, sebutkan.</dd>
+          <dt>"Admin kami tidak terbiasa aplikasi."</dt>
+          <dd>Satu layar kasir untuk sewa lapangan dan F&amp;B; tawarkan pendampingan saat mulai.</dd>
+          <dt>"Nanti saja / sedang sibuk."</dt>
+          <dd>Minta izin kirim ringkasan + link paket, jadwalkan follow-up (isi tanggal di kolom follow-up), jangan memaksa.</dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="card mb-4">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-box-seam text-success me-2"></i>Paket (cek ulang di situs sebelum menyebut harga)</div>
+      <div class="card-body small">
+        <ul class="ps-3 mb-2">
+          <li><strong>Mitra Komunitas</strong>: lisensi Rp1.000.000/tahun, 1 cabang, subdomain <code>{slug}.nexstadia.com</code>.</li>
+          <li><strong>Brand Mandiri &amp; Eksekutif</strong>: lisensi Rp2.000.000/tahun, s.d. 5 cabang, domain sendiri, analitik,
+            audit kasir, export data pelanggan. Ada biaya aktivasi &amp; domain terpisah.</li>
+          <li><strong>Paket Custom</strong>: grup multi-cabang, tema web custom, keuangan &amp; akuntansi, kontak khusus.</li>
+        </ul>
+        <div class="text-muted">Sumber: <a href="https://nexstadia.com/pricing" target="_blank" rel="noopener">nexstadia.com/pricing</a>
+          (dibaca 11 Nov 2026). Harga bisa berubah.</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header bg-white fw-bold"><i class="bi bi-signpost-split text-success me-2"></i>Arti status CRM</div>
+      <div class="card-body small">
+        <table class="table table-sm mb-0">
+          <tbody>
+            <tr><td class="text-nowrap">Belum Dihubungi</td><td>Belum ada kontak.</td></tr>
+            <tr><td class="text-nowrap">WA / Email Terkirim</td><td>Pesan pertama terkirim; follow-up H+{{ fu1 }} terjadwal otomatis; lead otomatis jadi milik Anda.</td></tr>
+            <tr><td class="text-nowrap">Follow-up 1 / 2</td><td>Pengingat kedua &amp; terakhir.</td></tr>
+            <tr><td class="text-nowrap">Membalas</td><td>Ada respons; lanjutkan percakapan.</td></tr>
+            <tr><td class="text-nowrap">Demo Dijadwalkan</td><td>Janji demo/video call/kunjungan. Isi tanggalnya di kolom follow-up.</td></tr>
+            <tr><td class="text-nowrap">Trial / Voucher</td><td>Sedang mencoba / memakai voucher subsidi.</td></tr>
+            <tr><td class="text-nowrap">Deal</td><td>Berlangganan. Selesai.</td></tr>
+            <tr><td class="text-nowrap">Tidak Tertarik</td><td>Menolak atau tidak membalas setelah FU 2.</td></tr>
+            <tr><td class="text-nowrap">Jangan Hubungi</td><td>Minta tidak dihubungi lagi: tidak ikut export &amp; antrean.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
