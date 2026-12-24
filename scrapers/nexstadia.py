@@ -5,8 +5,8 @@ Nexstadia (https://nexstadia.com) adalah portal cari & booking venue olahraga
 plus panel pengelolaan untuk PEMILIK venue: booking online 24 jam dengan QRIS /
 virtual account, POS kasir (sewa lapangan, biliar, F&B), turnamen dengan bracket
 & live score, buku kas & laporan harian, QR check-in, dan Multi-Venue Pass.
-Paket: Mitra Komunitas (1 cabang), Brand Mandiri & Eksekutif (s.d. 5 cabang,
-domain sendiri), dan Custom (grup multi-cabang).
+Paket (nexstadia.com/pricing, dicek 2026-12-23): Promo Nexstadia (2 cabang) dan
+Paket Custom (grup banyak cabang).
 
 Padanan scrapers/komponen.py untuk ruang data "nexstadia". Pertanyaan yang
 dijawab untuk setiap bisnis hasil Google Maps:
@@ -446,21 +446,19 @@ def deteksi_sinyal(*teks):
 
 # ─── Paket & fitur ────────────────────────────────────────────────────────────
 
-PAKET_KOMUNITAS = "Mitra Komunitas"
-PAKET_BRAND = "Brand Mandiri & Eksekutif"
+# Nama & batas cabang mengikuti nexstadia.com/pricing. Setelah mengubahnya, tekan
+# "Hitung ulang skor" di Leads Venue supaya lead lama ikut diperbarui.
+PAKET_PROMO = "Promo Nexstadia"
 PAKET_CUSTOM = "Paket Custom"
 PAKET_NONVENUE = "-"
-PAKET = [PAKET_KOMUNITAS, PAKET_BRAND, PAKET_CUSTOM]
+PAKET = [PAKET_PROMO, PAKET_CUSTOM]
+CABANG_MAKS_PROMO = 2
 
 
-def rekomendasi_paket(segmen, cabang, ulasan, punya_web, multi, lapangan):
+def rekomendasi_paket(segmen, cabang):
     if segmen not in SEGMEN_VENUE:
         return PAKET_NONVENUE
-    if cabang >= 6:
-        return PAKET_CUSTOM
-    if cabang >= 2 or punya_web or (multi and ulasan >= 300) or (lapangan or 0) >= 6:
-        return PAKET_BRAND
-    return PAKET_KOMUNITAS
+    return PAKET_PROMO if cabang <= CABANG_MAKS_PROMO else PAKET_CUSTOM
 
 
 def fitur_relevan(segmen, status_booking, sinyal, cabang, cabor):
@@ -510,6 +508,28 @@ _MASALAH = {
 
 def masalah_utama(status_booking):
     return _MASALAH.get(status_booking, _MASALAH[STATUS_BELUM_TAHU])
+
+
+# Pertanyaan pembuka untuk pesan ke luar. Cara booking hanya DUGAAN dari Google
+# Maps & website, jadi ke calon pelanggan ia ditanyakan, tidak dinyatakan.
+# (`_MASALAH` di atas tetap dipakai untuk catatan internal BD.)
+_TANYA_UMUM = "Boleh saya tahu, booking di {nama} sekarang lewat chat atau sudah memakai aplikasi?"
+_TANYA = {
+    STATUS_MANUAL: _TANYA_UMUM,
+    STATUS_SEADANYA: "Boleh saya tahu, setelah pemain mengisi link atau form booking di {nama}, "
+                     "apakah slot dan pembayarannya masih dicek satu per satu?",
+    STATUS_WEB_TANPA: "Boleh saya tahu, pengunjung website {nama} yang ingin booking biasanya "
+                      "diarahkan ke mana?",
+    STATUS_PESAING: "Boleh saya tahu, apakah data pelanggan dan riwayat booking {nama} sekarang "
+                    "bisa diunduh sendiri?",
+    STATUS_WEB_BOOKING: "Boleh saya tahu, apakah kasir dan sewa lapangan di {nama} masih dicatat "
+                        "terpisah?",
+    STATUS_BELUM_TAHU: _TANYA_UMUM,
+}
+
+
+def pertanyaan_pembuka(status_booking, nama):
+    return _TANYA.get(status_booking, _TANYA_UMUM).replace("{nama}", nama)
 
 
 # ─── Kontak ───────────────────────────────────────────────────────────────────
@@ -647,8 +667,7 @@ def nilai_lead(row, jumlah_cabang=1):
         total = 0
         alasan = [str(row.get("status_buka"))]
 
-    punya_web = _ada(row, "website_utama") and row.get("web_status") not in ("mati", "error")
-    paket = rekomendasi_paket(seg, cabang, ulasan, punya_web, multi, lap)
+    paket = rekomendasi_paket(seg, cabang)
     fitur = fitur_relevan(seg, status, sinyal, cabang, cabor)
     row["paket_rekomendasi"] = paket
     row["fitur_relevan"] = "; ".join(fitur)
@@ -685,6 +704,15 @@ KOLOM_DB = {
     # BD pemilik lead (diisi user, tidak pernah ditimpa scraping — db.KOLOM_MILIK_USER).
     "bd":                "TEXT",
     "bd_diklaim":        "TEXT",
+    # Review manusia sesudah AI, sebelum lead dihubungi (db_nexstadia.review).
+    "status_review":     "TEXT",
+    "catatan_review":    "TEXT",
+    "direview_oleh":     "TEXT",
+    "tanggal_review":    "TEXT",
+    # Diisi manual oleh user — scraper tidak pernah menghasilkan dua kolom ini,
+    # jadi scraping ulang tidak menimpanya.
+    "linkedin_pic":      "TEXT",   # profil LinkedIn pengambil keputusan
+    "izin_wa":           "TEXT",   # "2026-12-23 (Nama BD)" = kapan & siapa mencatat izin
 }
 
 COLUMN_ORDER = [
@@ -696,7 +724,7 @@ COLUMN_ORDER = [
     "alamat", "kota", "area_pencarian", "rating", "jumlah_ulasan",
     "jam_operasional", "status_buka", "alasan_pitch",
     "status_leads", "tanggal_dihubungi", "tanggal_follow_up", "bd",
-    "nama_pic", "catatan", "koordinat", "source_url",
+    "nama_pic", "linkedin_pic", "catatan", "koordinat", "source_url",
 ]
 
 KOLOM_TERSEMBUNYI = {
@@ -707,6 +735,7 @@ KOLOM_TERSEMBUNYI = {
     "proposal_nomor", "kanal_kontak", "last_checked_at", "times_seen", "website",
     "whatsapp_web", "tokopedia", "shopee", "marketplace_lain", "linkedin",
     "siap_bd", "alasan_belum_siap", "bd_diklaim", "nama_sapaan", "email_valid",
+    "status_review", "catatan_review", "direview_oleh", "tanggal_review", "izin_wa",
 }
 
 KOLOM_EXPORT = [
@@ -725,6 +754,10 @@ KOLOM_EXPORT = [
     ("alasan_pitch", "Alasan & Pitch", "Peluang"),
     ("siap_bd", "Siap BD (1=ya)", "Kualitas"),
     ("alasan_belum_siap", "Alasan Belum Siap", "Kualitas"),
+    ("status_review", "Status Review", "Kualitas"),
+    ("direview_oleh", "Direview Oleh", "Kualitas"),
+    ("tanggal_review", "Tanggal Review", "Kualitas"),
+    ("catatan_review", "Catatan Review", "Kualitas"),
     ("bd", "BD Pemilik", "CRM"),
     ("bd_diklaim", "Tanggal Diklaim BD", "CRM"),
     ("_nomor_wa", "Nomor WA", "Kontak"),
@@ -734,6 +767,8 @@ KOLOM_EXPORT = [
     ("email", "Email", "Kontak"),
     ("email_lain", "Email Lain", "Kontak"),
     ("nama_pic", "Nama PIC", "Kontak"),
+    ("linkedin_pic", "LinkedIn PIC", "Kontak"),
+    ("izin_wa", "Izin WA Dicatat", "Kontak"),
     ("website_utama", "Website", "Online"),
     ("instagram", "Instagram", "Online"),
     ("facebook", "Facebook", "Online"),
@@ -769,13 +804,44 @@ PRESET_EXPORT = {
 # "Email Terkirim" / "WA Terkirim" mengisi tanggal dihubungi & follow-up otomatis
 # (db.update_crm); "Deal" / "Tidak Tertarik" / "Jangan Hubungi" menutup lead.
 STATUS_BELUM = "Belum Dihubungi"
+STATUS_LINKEDIN = "Undangan LinkedIn Terkirim"
 STATUS_PILIHAN = [
-    STATUS_BELUM, "WA Terkirim", "Email Terkirim", "Follow-up 1", "Follow-up 2",
+    STATUS_BELUM, STATUS_LINKEDIN, "WA Terkirim", "Email Terkirim", "Follow-up 1", "Follow-up 2",
     "Membalas", "Demo Dijadwalkan", "Trial / Voucher", "Deal",
     "Tidak Tertarik", "Jangan Hubungi",
 ]
 STATUS_SELESAI = ("Deal", "Tidak Tertarik", "Jangan Hubungi")
 STATUS_TANPA_EXPORT = ("Jangan Hubungi",)
+# Status yang berarti "pesan sudah dikirim" — hanya untuk lead yang disetujui.
+STATUS_KIRIM = (STATUS_LINKEDIN, "WA Terkirim", "Email Terkirim", "Follow-up 1", "Follow-up 2")
+
+# ─── Review manusia ───────────────────────────────────────────────────────────
+# Alur: bot mengumpulkan → AI meninjau → user/BD menyetujui → baru dihubungi.
+# Teksnya harus sama dengan yang dipakai db._sql_tab (tab review & ditolak).
+REVIEW_BELUM = "Belum direview"
+REVIEW_OK = "Disetujui"
+REVIEW_TOLAK = "Ditolak"
+STATUS_REVIEW = (REVIEW_BELUM, REVIEW_OK, REVIEW_TOLAK)
+
+
+def lead_manual(row):
+    return str(row.get("place_key") or "").startswith("manual:")
+
+
+def sudah_disetujui(row):
+    """Lead yang diinput manual sudah pasti dilihat manusia, kecuali kemudian ditolak."""
+    status = row.get("status_review") or REVIEW_BELUM
+    return status == REVIEW_OK or (status == REVIEW_BELUM and lead_manual(row))
+
+
+def alasan_tahan_kontak(row):
+    """Kenapa lead ini belum boleh dihubungi ("" = boleh)."""
+    if row.get("status_review") == REVIEW_TOLAK:
+        return "Lead ini ditolak saat review. Kembalikan ke review dulu bila ingin dihubungi."
+    # Lead yang sudah terlanjur dihubungi tetap bisa di-follow-up.
+    if sudah_disetujui(row) or str(row.get("tanggal_dihubungi") or "").strip():
+        return ""
+    return "Lead ini belum disetujui. Periksa dan tekan Setujui dulu sebelum menghubungi."
 
 
 # ─── Template pesan WA & email ────────────────────────────────────────────────
@@ -788,7 +854,8 @@ PLACEHOLDER_PESAN = {
     "sapaan": "Bapak/Ibu, atau nama PIC bila diisi",
     "cabor": "cabor venue (mis. futsal & mini soccer)",
     "kota": "kota venue",
-    "masalah": "masalah booking yang terdeteksi",
+    "tanya": "pertanyaan pembuka sesuai cara booking yang terdeteksi",
+    "masalah": "dugaan masalah booking (catatan internal, sebaiknya tidak dikirim)",
     "fitur": "fitur Nexstadia yang paling relevan",
     "paket": "paket yang disarankan",
     "pengirim": "nama Anda",
@@ -808,33 +875,40 @@ PESAN_BAWAAN = {
     "email_pengirim": "",
     "link_demo": "https://nexstadia.com/pricing",
     "voucher": "",
+    # Undangan LinkedIn: batas 200 karakter SETELAH terisi (dicek periksa_pesan).
+    "tpl_li_undangan": (
+        "Halo {sapaan}, saya {pengirim} dari Nexstadia, sistem booking venue olahraga. "
+        "Saya ingin bertanya soal cara {nama} mengatur jadwal. Boleh terhubung?"),
+    "tpl_li_pesan": (
+        "Terima kasih sudah menerima undangan saya, {sapaan}.\n\n"
+        "{tanya}\n\n"
+        "Kalau sudah berjalan lancar, tidak apa-apa. Kalau belum, saya bisa tunjukkan cara "
+        "kerja Nexstadia lewat video call 15 menit."),
     "tpl_wa": (
-        "Halo {sapaan} pengelola {nama}, perkenalkan saya {pengirim} dari Nexstadia.\n\n"
-        "Saya lihat {nama} di Google Maps. Dari pantauan kami, {masalah}.\n\n"
-        "Nexstadia membantu venue {cabor} menerima booking 24 jam dengan pembayaran "
-        "QRIS/VA, lengkap dengan {fitur}. Data pelanggan tetap milik venue.\n\n"
-        "Boleh saya kirimkan demo singkatnya? {link_demo}"),
-    "tpl_email_subject": "Booking online 24 jam untuk {nama}",
+        "Halo {sapaan}, saya {pengirim} dari Nexstadia, sistem booking venue olahraga.\n\n"
+        "{tanya}\n\n"
+        "Kalau sedang mencari cara yang lebih rapi, saya bisa kirimkan contoh tampilannya. "
+        "Kalau tidak perlu, cukup balas \"tidak\" dan saya tidak akan menghubungi lagi."),
+    "tpl_email_subject": "Pertanyaan untuk {nama}",
     "tpl_email": (
         "Selamat siang {sapaan},\n\n"
-        "Perkenalkan, saya {pengirim}, {jabatan} di Nexstadia (PT Nexa Teknologi Group).\n\n"
-        "Saya menemukan {nama} di Google Maps. Dari pantauan kami, {masalah}.\n\n"
-        "Nexstadia adalah sistem booking dan pengelolaan venue olahraga: pemain bisa "
-        "melihat slot kosong dan membayar lewat QRIS atau virtual account kapan saja, "
-        "sementara pengelola mendapat {fitur} dalam satu panel. Data pelanggan tetap "
-        "milik venue.\n\n"
-        "Untuk venue seperti {nama}, paket yang paling pas adalah {paket}. Detail paket: "
-        "{link_demo}\n\n"
-        "Kalau berkenan, saya bisa jadwalkan demo 15 menit lewat video call atau datang "
-        "langsung ke {kota}. Cukup balas email ini.\n\n"
+        "Saya {pengirim}, {jabatan} di Nexstadia (PT Nexa Teknologi Group). Saya menemukan "
+        "{nama} saat mencari venue {cabor} di {kota}.\n\n"
+        "{tanya}\n\n"
+        "Saya bertanya karena Nexstadia membuat sistem booking untuk venue olahraga: pemain "
+        "melihat slot kosong dan membayar lewat QRIS atau virtual account, pengelola "
+        "memantaunya di satu panel. Kalau ini sedang jadi urusan di {nama}, saya bisa "
+        "tunjukkan lewat video call 15 menit.\n\n"
+        "Kalau bukan Anda yang mengurus operasional, boleh saya tahu siapa yang tepat "
+        "dihubungi?\n\n"
         "Salam,\n{pengirim}\n{jabatan}, Nexstadia\nWA {wa_pengirim}\n{email_pengirim}\n\n"
         "Jika penawaran ini tidak relevan, cukup balas email ini dan kami tidak akan "
         "menghubungi kembali."),
     "tpl_fu1": (
         "Selamat siang {sapaan},\n\n"
-        "Saya menindaklanjuti pesan saya beberapa hari lalu soal booking online untuk "
-        "{nama}. Kalau ingin melihat dulu tampilan halaman booking dan panel kasirnya, "
-        "saya bisa kirimkan contoh venue {cabor} yang sudah memakai Nexstadia.\n\n"
+        "Saya menindaklanjuti pesan saya beberapa hari lalu soal booking di {nama}. Kalau "
+        "lebih mudah melihat langsung, saya bisa tunjukkan halaman booking dan panel "
+        "kasirnya memakai venue contoh.\n\n"
         "Salam,\n{pengirim}"),
     "tpl_fu2": (
         "Selamat siang {sapaan},\n\n"
@@ -857,6 +931,38 @@ _KOSONG_PESAN = {
     "email_pengirim": "[isi email]",
 }
 _RE_KOSONG = re.compile(r"\[isi [^\]]+\]")
+
+# ─── Pemeriksa pesan ──────────────────────────────────────────────────────────
+# Batas karakter setelah template terisi. 200 = batas catatan undangan LinkedIn
+# akun gratis; sisanya batas kewajaran supaya pesan pertama tetap singkat.
+BATAS_PESAN = {"li_undangan": 200, "li_pesan": 600, "pembuka": 1100,
+               "fu1": 600, "fu2": 600, "wa": 500}
+_FRASA_GENERIK = ("solusi terbaik", "solusi inovatif", "solusi tepat", "terdepan", "terpercaya",
+                  "nomor satu", "revolusioner", "terobosan", "era digital",
+                  "transformasi digital", "tingkatkan bisnis anda", "potensi maksimal",
+                  "level berikutnya", "next level", "game changer", "seamless")
+_FRASA_KLAIM = ("sudah memakai nexstadia", "dari pantauan kami", "dipercaya oleh")
+
+
+def periksa_pesan(kunci, teks, nama=""):
+    """Catatan sebelum pesan dikirim: terlalu panjang, bagian kosong, frasa generik, klaim."""
+    teks = str(teks or "")
+    # Nama venue dikecualikan ("Next Level Futsal" bukan kalimat promosi).
+    kecil = teks.lower().replace(nama.lower(), " ") if nama else teks.lower()
+    catatan = []
+    batas = BATAS_PESAN.get(kunci)
+    if batas and len(teks) > batas:
+        catatan.append(f"terlalu panjang ({len(teks)} dari maks {batas} karakter)")
+    kosong = sorted(set(_RE_KOSONG.findall(teks) + re.findall(r"\{[a-z_]+\}", teks)))
+    if kosong:
+        catatan.append("belum terisi: " + ", ".join(kosong))
+    generik = [f for f in _FRASA_GENERIK if f in kecil]
+    if generik:
+        catatan.append("kalimat promosi generik: " + ", ".join(generik))
+    klaim = [f for f in _FRASA_KLAIM if f in kecil]
+    if klaim:
+        catatan.append("klaim yang perlu bukti: " + ", ".join(klaim))
+    return catatan
 
 
 class _Isian(dict):
@@ -899,7 +1005,11 @@ def daftar_bd(teks):
 
 
 def isi_pesan(row, atur):
-    """{pembuka, fu1, fu2, wa} → {judul, subject, catatan, isi, sisa} untuk satu lead."""
+    """
+    {pembuka, fu1, fu2, wa, li_undangan, li_pesan} → {judul, subject, catatan, isi,
+    sisa, periksa} untuk satu lead. Bagian `li_*` ditampilkan di popup LinkedIn
+    halaman Leads, bukan di popup Email/WA (lihat URUTAN_PESAN).
+    """
     # Lead yang sudah dimiliki BD: tanda tangan memakai nama/WA/email BD itu.
     bd = next((b for b in daftar_bd(atur.get("daftar_bd"))
                if b["nama"].lower() == str(row.get("bd") or "").strip().lower()), None)
@@ -920,13 +1030,18 @@ def isi_pesan(row, atur):
         "cabor": _label_cabor(row),
         "kota": str(row.get("kota") or row.get("area_pencarian") or "lokasi Anda").strip(),
         "masalah": masalah_utama(row.get("status_booking")),
+        "tanya": "",
         "fitur": _gabung_kata(fitur[:3]) or "POS kasir dan laporan harian",
         "paket": (row.get("paket_rekomendasi")
                   if row.get("paket_rekomendasi") not in (None, "", PAKET_NONVENUE)
-                  else PAKET_KOMUNITAS),
+                  else PAKET_PROMO),
         "jabatan": str(atur.get("jabatan") or "").strip() or "Business Development",
         "link_demo": str(atur.get("link_demo") or "").strip() or "https://nexstadia.com/pricing",
     })
+    isian["tanya"] = (
+        pertanyaan_pembuka(row.get("status_booking"), isian["nama"]) if venue else
+        f"Kami sedang membuka kerja sama untuk {isian['fitur']}. Apakah ini relevan untuk "
+        f"{isian['nama']}?")
     v = str(atur.get("voucher") or "").strip()
     isian["voucher"] = (f"Kode voucher subsidi lisensi untuk {isian['nama']}: {v}." if v else "")
     for k in ("pengirim", "wa_pengirim", "email_pengirim"):
@@ -946,11 +1061,22 @@ def isi_pesan(row, atur):
         "fu2": {"judul": "Follow-up H+7", "subject": "Re: " + subjek, "catatan": "",
                 "isi": isi(atur.get("tpl_fu2"))},
         "wa": {"judul": "WhatsApp", "subject": "",
-               "catatan": "Pesan pertama via WA: singkat, satu pertanyaan di akhir.",
+               "catatan": (f"Izin WA dicatat {row['izin_wa']}." if row.get("izin_wa") else
+                           "⚠ Izin WA belum dicatat. Minta izin lewat LinkedIn, email, atau "
+                           "telepon dulu, lalu centang \"Izin WA\" di baris lead."),
                "isi": isi(atur.get("tpl_wa") if venue else atur.get("tpl_wa_nonvenue"))},
+        "li_undangan": {"judul": "Undangan", "subject": "", "catatan": "",
+                        "isi": isi(atur.get("tpl_li_undangan"))},
+        "li_pesan": {"judul": "Pesan setelah diterima", "subject": "", "catatan": "",
+                     "isi": isi(atur.get("tpl_li_pesan"))},
     }
-    for b in hasil.values():
+    for k, b in hasil.items():
         b["sisa"] = sorted(set(_RE_KOSONG.findall(b["subject"] + "\n" + b["isi"])))
+        b["periksa"] = periksa_pesan(k, b["isi"], isian["nama"])
+        # "Belum terisi" sudah punya tempat sendiri di popup (`sisa`).
+        lain = [p for p in b["periksa"] if not p.startswith("belum terisi")]
+        if lain:
+            b["catatan"] = (b["catatan"] + " Periksa: " + "; ".join(lain) + ".").strip()
     return hasil
 
 
@@ -966,23 +1092,33 @@ _NAMA_GENERIK = {"lapangan", "lapangan futsal", "lapangan badminton", "lapangan 
                  "lapangan mini soccer", "mini soccer", "padel"}
 
 
+def alasan_ai(row):
+    """Kenapa lead belum lolos validasi AI ("" = lolos, atau lead manual)."""
+    status_ai = row.get("ai_status")
+    if status_ai == "valid" or lead_manual(row):
+        return ""
+    if status_ai == "ragu":
+        return "AI ragu: " + str(row.get("ai_alasan") or "")[:120]
+    return "AI: tidak valid" if status_ai == "tidak_valid" else "belum dicek AI"
+
+
 def alasan_belum_siap(row, skor_min=SKOR_MIN_SIAP, wajib_ai=False):
     """
     Daftar alasan lead ini BELUM layak diserahkan ke BD (kosong = siap).
 
     `wajib_ai` (keputusan user 2026-12-18): lead hanya siap bila validasi AI
     menilainya "valid" — lead manual yang diinput BD sendiri dikecualikan.
+    Sesudah itu lead masih harus disetujui user/BD (keputusan user 2026-12-23).
     """
     from scrapers.kontak import punya_email as _email, punya_wa as _wa
     alasan = []
-    if wajib_ai and not str(row.get("place_key") or "").startswith("manual:"):
-        status_ai = row.get("ai_status")
-        if not status_ai:
-            alasan.append("belum dicek AI")
-        elif status_ai == "ragu":
-            alasan.append("AI ragu: " + str(row.get("ai_alasan") or "")[:120])
-        elif status_ai == "tidak_valid":
-            alasan.append("AI: tidak valid")
+    if wajib_ai and alasan_ai(row):
+        alasan.append(alasan_ai(row))
+    if row.get("status_review") == REVIEW_TOLAK:
+        catatan = str(row.get("catatan_review") or "").strip()
+        alasan.append("ditolak saat review" + (f": {catatan[:120]}" if catatan else ""))
+    elif not sudah_disetujui(row):
+        alasan.append("belum disetujui user/BD")
     if row.get("hasil_kontak") in ("nomor_salah", "bukan_usaha", "tidak_relevan"):
         alasan.append("ditandai BD: " + str(row.get("hasil_kontak")).replace("_", " "))
     seg = row.get("segmen")
@@ -990,8 +1126,8 @@ def alasan_belum_siap(row, skor_min=SKOR_MIN_SIAP, wajib_ai=False):
         alasan.append("bukan pemilik venue (kelola sebagai mitra)")
     if row.get("status_booking") == STATUS_NEXSTADIA:
         alasan.append("sudah memakai Nexstadia")
-    if not (_wa(row) or _email(row)):
-        alasan.append("tidak ada WhatsApp seluler / email yang valid")
+    if not (_wa(row) or _email(row) or str(row.get("linkedin_pic") or "").strip()):
+        alasan.append("tidak ada WhatsApp seluler / email yang valid / LinkedIn PIC")
     nama = re.sub(r"[^a-z0-9 ]", "", str(row.get("nama_bisnis") or "").lower()).strip()
     if len(nama) < 4 or nama in _NAMA_GENERIK:
         alasan.append("nama generik (tidak jelas venue mana)")

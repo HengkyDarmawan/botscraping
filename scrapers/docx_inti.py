@@ -30,7 +30,7 @@ from docx.enum.table import WD_ALIGN_VERTICAL  # noqa: F401 — dipakai pemanggi
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
-from docx.shared import Pt, RGBColor, Twips  # noqa: F401 — RGBColor dipakai pemanggil
+from docx.shared import Cm, Pt, RGBColor, Twips  # noqa: F401 — Cm/RGBColor dipakai pemanggil
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FOLDER_DOKUMEN = BASE_DIR / "dokumen"
@@ -521,6 +521,33 @@ def kosongkan_badan(doc):
     return doc
 
 
+def tutup_badan(doc):
+    """
+    Bila badan berakhir dengan tabel, tambahkan paragraf penutup setinggi 1 pt.
+
+    Word mewajibkan paragraf sesudah tabel terakhir; kalau tidak ada, Word
+    menyisipkan sendiri paragraf ukuran normal saat membuka/konversi PDF. Pada
+    dokumen yang tabel terakhirnya (rekening + tanda tangan) pas di dasar
+    halaman, paragraf kosong itu terdorong sendirian ke halaman 2 yang kosong.
+    """
+    anak = [e for e in doc.element.body.iterchildren() if e.tag != qn("w:sectPr")]
+    if not anak or anak[-1].tag != qn("w:tbl"):
+        return
+    p = doc.add_paragraph()
+    pf = p.paragraph_format
+    pf.space_before = pf.space_after = Pt(0)
+    pf.line_spacing = Pt(1)
+    # Paragraf kosong setinggi tanda paragrafnya (pilcrow), yang ukurannya
+    # diatur rPr di dalam pPr — rPr itu urutan terakhir pPr di skema, jadi
+    # cukup ditambahkan di ujung.
+    rpr = OxmlElement("w:rPr")
+    p._p.get_or_add_pPr().append(rpr)
+    for tag in ("w:sz", "w:szCs"):
+        el = OxmlElement(tag)
+        el.set(qn("w:val"), "2")
+        rpr.append(el)
+
+
 def daftar_nomor(wadah, butir, kiri=567, pt=PT_ISI, spasi=3, rata=RATA_PENUH,
                  tanda=None):
     """
@@ -546,12 +573,12 @@ def daftar_nomor(wadah, butir, kiri=567, pt=PT_ISI, spasi=3, rata=RATA_PENUH,
 # ─── Tabel ────────────────────────────────────────────────────────────────────
 
 def tabel(doc, lebar, garis=True, sz=6, warna="000000", margin_sel=108, ind=0,
-          baris=0):
+          baris=0, maks=LEBAR_PAKAI):
     """
     Tabel lebar tetap dengan border yang ditulis eksplisit.
 
     `lebar` = daftar lebar kolom dalam twips; jumlahnya tidak boleh melebihi
-    LEBAR_PAKAI. Border ditulis di tblPr walaupun gaya "Table Grid" ADA di
+    `maks` (bawaan LEBAR_PAKAI; invoice NXTG bermargin lebih sempit). Border ditulis di tblPr walaupun gaya "Table Grid" ADA di
     template NXTG: kop suratnya sendiri memakai pola ini (tblStyle TableGrid
     plus tblBorders yang menimpanya), dan tabel item butuh ketebalan garis yang
     berbeda dari sz=4 seragam milik gaya itu. Hasilnya jadi tidak bergantung
@@ -562,9 +589,9 @@ def tabel(doc, lebar, garis=True, sz=6, warna="000000", margin_sel=108, ind=0,
     dibanding paragraf biasa di atas dan di bawahnya — terlihat sebagai salah
     rata.
     """
-    if sum(lebar) > LEBAR_PAKAI:
+    if sum(lebar) > maks:
         raise ValueError(f"Lebar tabel {sum(lebar)} twip melebihi area cetak "
-                         f"{LEBAR_PAKAI} twip")
+                         f"{maks} twip")
     t = doc.add_table(rows=baris, cols=len(lebar))
     t.autofit = False                                   # → tblLayout fixed
     tblPr = t._tbl.tblPr
@@ -684,15 +711,34 @@ def jaga_bersama(t):
     return t
 
 
-def garis_sel(sel, **sisi):
-    """Border per sel, mis. garis_sel(c, top='double', bottom='none')."""
+URUT_TCBORDERS = ("w:top", "w:start", "w:left", "w:bottom", "w:end", "w:right",
+                  "w:insideH", "w:insideV", "w:tl2br", "w:tr2bl")
+
+
+def garis_sel(sel, warna="000000", sz=6, **sisi):
+    """Border per sel, mis. garis_sel(c, top='double', bottom='none').
+
+    Sisi disisipkan menurut urutan skema (top, left, bottom, right): Word
+    mengabaikan border yang urutannya salah saat garis_sel dipanggil dua kali
+    untuk sisi berbeda pada sel yang sama.
+    """
     tcB = anak(sel._tc.get_or_add_tcPr(), "w:tcBorders", URUT_TCPR)
     for nama, val in sisi.items():
         lama = tcB.find(qn("w:" + nama))
         if lama is not None:
             tcB.remove(lama)
-        tcB.append(el("w:" + nama, val=val, sz=(0 if val == "none" else 6),
-                      space=0, color="000000"))
+        baru = el("w:" + nama, val=val, sz=(0 if val == "none" else sz),
+                  space=0, color=warna)
+        # tcBorders bukan kelas python-docx (tidak punya insert_element_before),
+        # jadi posisi skemanya dicari manual: sisipkan sebelum saudara pertama
+        # yang menurut skema datang sesudahnya.
+        sesudah = {qn(t) for t in URUT_TCBORDERS[URUT_TCBORDERS.index("w:" + nama) + 1:]}
+        for i, saudara in enumerate(tcB):
+            if saudara.tag in sesudah:
+                tcB.insert(i, baru)
+                break
+        else:
+            tcB.append(baru)
 
 
 def garis_bawah_paragraf(p, sz=6):
@@ -710,31 +756,42 @@ def garis_bawah_paragraf(p, sz=6):
 
 # ─── Footer & medan halaman ───────────────────────────────────────────────────
 
-def medan(p, instr, pt=PT_KECIL, contoh="1"):
+def medan(p, instr, pt=PT_KECIL, contoh="1", font=FONT, warna=None):
     """
-    <w:fldSimple> mis. ' PAGE ' / ' NUMPAGES '. python-docx tidak punya API medan.
+    Medan Word mis. ' PAGE ' / ' NUMPAGES '. python-docx tidak punya API medan.
 
-    Jangan memanggil p.add_run() lebih dulu — itu meninggalkan <w:r/> kosong.
-    Word menghitung ulang medannya saat dokumen dibuka; `contoh` hanya yang
-    terlihat di pembaca selain Word, dan ke_pdf membuka dokumen di Word.
+    Ditulis sebagai medan KOMPLEKS (fldChar begin/instrText/separate/hasil/end),
+    bukan <w:fldSimple>: saat Word menghitung ulang fldSimple, run hasilnya
+    dibuat ulang TANPA rPr sehingga angka halaman jatuh ke docDefaults kop
+    (Calibri 12pt) dan tampak lebih besar dari teks footer di sebelahnya. Pada
+    medan kompleks setiap run membawa rPr sendiri, dan Word mempertahankannya.
 
-    Run di dalam fldSimple TIDAK ikut `p.runs` (itu hanya anak langsung w:p),
-    jadi fontnya diseragamkan di sini, bukan dengan menyapu p.runs sesudahnya.
+    `contoh` hanya terlihat di pembaca selain Word; ke_pdf membuka di Word.
     """
     from docx.text.run import Run
 
-    f = el("w:fldSimple", instr=instr)
-    r = OxmlElement("w:r")
+    def _run(isi):
+        r = OxmlElement("w:r")
+        r.append(isi)
+        p._p.append(r)
+        gaya_run(Run(r, p), pt, font=font, warna=warna)
+        return r
+
+    awal = _run(el("w:fldChar", fldCharType="begin"))
+    ins = OxmlElement("w:instrText")
+    ins.set(qn("xml:space"), "preserve")
+    ins.text = instr
+    _run(ins)
+    _run(el("w:fldChar", fldCharType="separate"))
     t = OxmlElement("w:t")
     t.text = contoh
-    r.append(t)
-    f.append(r)
-    p._p.append(f)
-    gaya_run(Run(r, p), pt)
-    return f
+    _run(t)
+    _run(el("w:fldChar", fldCharType="end"))
+    return awal
 
 
-def pasang_footer(doc, teks_kiri="", nomor_halaman=True, pt=PT_KECIL):
+def pasang_footer(doc, teks_kiri="", nomor_halaman=True, pt=PT_KECIL,
+                 lebar=LEBAR_PAKAI, font=FONT, warna=None):
     """
     Footer berisi catatan kiri dan "Halaman X dari Y" di kanan.
 
@@ -751,15 +808,27 @@ def pasang_footer(doc, teks_kiri="", nomor_halaman=True, pt=PT_KECIL):
     pf.space_before = Pt(0)
     pf.space_after = Pt(0)
     pf.line_spacing = 1.0
-    pf.tab_stops.clear_all()        # buang tab stop warisan gaya "Footer"
-    pf.tab_stops.add_tab_stop(Twips(LEBAR_PAKAI), WD_TAB_ALIGNMENT.RIGHT)
+    pf.tab_stops.clear_all()
+    pf.tab_stops.add_tab_stop(Twips(lebar), WD_TAB_ALIGNMENT.RIGHT)
+    # clear_all hanya membuang tab milik paragraf. Tab center 4513 dari gaya
+    # "Footer" tetap berlaku, dan saat teks kiri sudah melewatinya Word
+    # merender <w:tab/> selebar nol ("...0001Halaman 1 dari 1"). Tab gaya
+    # harus dibatalkan eksplisit dengan w:val="clear", dan posisinya harus
+    # menaik: urutan 9026 lalu 4513 membuat Word mengabaikan pembatalannya.
+    tabs = p._p.pPr.find(qn("w:tabs"))
+    gaya = p.style.element.pPr if p.style is not None else None
+    milik_gaya = gaya.findall(qn("w:tabs") + "/" + qn("w:tab")) if gaya is not None else []
+    for t in sorted(milik_gaya, key=lambda t: -int(t.get(qn("w:pos")) or 0)):
+        pos = t.get(qn("w:pos"))
+        if pos and int(pos) != lebar:
+            tabs.insert(0, el("w:tab", val="clear", pos=pos))
     if teks_kiri:
-        gaya_run(p.add_run(teks_kiri), pt)
+        gaya_run(p.add_run(teks_kiri), pt, font=font, warna=warna)
     if nomor_halaman:
-        gaya_run(p.add_run("\tHalaman "), pt)
-        medan(p, " PAGE ", pt)
-        gaya_run(p.add_run(" dari "), pt)
-        medan(p, " NUMPAGES ", pt)
+        gaya_run(p.add_run("\tHalaman "), pt, font=font, warna=warna)
+        medan(p, " PAGE ", pt, font=font, warna=warna)
+        gaya_run(p.add_run(" dari "), pt, font=font, warna=warna)
+        medan(p, " NUMPAGES ", pt, font=font, warna=warna)
     return p
 
 

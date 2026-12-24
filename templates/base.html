@@ -86,6 +86,22 @@
     <a href="/nexaevent/leads" class="nav-item {% if request.path == '/nexaevent/leads' and request.args.get('tab') not in ('review', 'disetujui', 'dihubungi', 'meeting') %}active{% endif %}">
       <i class="bi bi-person-hearts"></i> Semua Vendor
     </a>
+    <div class="nav-section">NXTG <span style="color:#006FFF">· website &amp; hosting</span></div>
+    <a href="/nxtg/proposal" class="nav-item {% if request.path.startswith('/nxtg/proposal') %}active{% endif %}">
+      <i class="bi bi-magic"></i> Proposal AI
+    </a>
+    <a href="/nxtg/dokumen/baru?jenis=penawaran_layanan" class="nav-item {% if request.path == '/nxtg/dokumen/baru' and request.args.get('jenis') != 'invoice_layanan' %}active{% endif %}">
+      <i class="bi bi-envelope-paper-fill"></i> Buat Penawaran
+    </a>
+    <a href="/nxtg/dokumen/baru?jenis=invoice_layanan" class="nav-item {% if request.path == '/nxtg/dokumen/baru' and request.args.get('jenis') == 'invoice_layanan' %}active{% endif %}">
+      <i class="bi bi-receipt"></i> Buat Invoice
+    </a>
+    <a href="/nxtg/dokumen" class="nav-item {% if request.path == '/nxtg/dokumen' %}active{% endif %}">
+      <i class="bi bi-folder2-open"></i> Riwayat NXTG
+    </a>
+    <a href="/nxtg/dokumen/produk" class="nav-item {% if request.path == '/nxtg/dokumen/produk' %}active{% endif %}">
+      <i class="bi bi-hdd-network"></i> Katalog Paket
+    </a>
     <div class="nav-section">DOKUMEN &amp; SURAT</div>
     <a href="/dokumen/baru" class="nav-item {% if request.path == '/dokumen/baru' %}active{% endif %}">
       <i class="bi bi-file-earmark-plus-fill"></i> Buat Dokumen

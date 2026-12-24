@@ -24,6 +24,8 @@ pembukuan, bukan sekadar kosmetik.
 import json
 import sqlite3
 import threading
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime
 from pathlib import Path
 
@@ -34,9 +36,36 @@ from scrapers import dokumen_buat as buat
 
 BASE_DIR = Path(__file__).resolve().parent
 DB_PATH = BASE_DIR / "data" / "dokumen.db"
+# Menu NXTG (website/hosting/domain) = PT lain dengan nomor surat, pengaturan,
+# riwayat, dan katalog sendiri. Skema sama, file terpisah — dipilih lewat
+# ContextVar seperti db.ruang(), bukan salinan modul ini.
+DB_PATH_NXTG = BASE_DIR / "data" / "nxtg.db"
 
 _lock = threading.RLock()
-_conn = None
+_conns = {}
+_menu = ContextVar("dokumen_menu", default="umum")
+
+
+@contextmanager
+def menu(nama):
+    """`with menu("nxtg"): ...` — semua fungsi modul ini memakai DB menu itu."""
+    if nama not in buat.MENU:
+        raise ValueError(f"Menu dokumen tidak dikenal: {nama!r}")
+    token = _menu.set(nama)
+    try:
+        yield
+    finally:
+        _menu.reset(token)
+
+
+def menu_aktif():
+    return _menu.get()
+
+
+def _path():
+    # Dibaca saat dipakai (bukan disimpan di dict) supaya skrip uji yang
+    # mengalihkan DB_PATH / DB_PATH_NXTG tetap berpengaruh.
+    return DB_PATH_NXTG if _menu.get() == "nxtg" else DB_PATH
 
 SKEMA = """
 CREATE TABLE IF NOT EXISTS pengaturan (
@@ -102,7 +131,7 @@ CREATE TABLE IF NOT EXISTS dokumen (
     urut            INTEGER,
     revisi          INTEGER DEFAULT 0,
     induk_id        INTEGER,
-    status          TEXT DEFAULT 'draft',   -- draft | jadi
+    status          TEXT DEFAULT 'draft',   -- draft | jadi | batal
     tanggal         TEXT,
     pelanggan_id    INTEGER,
     pelanggan_nama  TEXT,
@@ -194,33 +223,64 @@ KOSONG_BOLEH = frozenset((
 # nilainya di-parse saat dibaca — bukan dipakai mentah sebagai string.
 ANGKA = ("berlaku_hari", "tempo_hari")
 
-POLA_NOMOR_BAWAAN = {f"pola_nomor_{k}": v["pola"] for k, v in buat.JENIS.items()}
+POLA_NOMOR_BAWAAN = buat.pola_bawaan("umum")
 
 PENGATURAN_BAWAAN = {**IDENTITAS_BAWAAN, **POLA_NOMOR_BAWAAN, **buat.TEKS_BAWAAN}
+
+# Identitas PT. Nexa Teknologi Group untuk menu NXTG (keputusan user
+# 2026-12-21): rekening perusahaan, belum PKP → tanpa PPN. Nama bank dan
+# jabatan penanda tangan belum diketahui — sengaja kosong supaya cek_siap
+# memintanya, bukan diisi tebakan.
+IDENTITAS_NXTG = {
+    **IDENTITAS_BAWAAN,
+    "nama_usaha": "PT. Nexa Teknologi Group",
+    "alamat": "Sovereign Plaza Floor, Desa/Kelurahan Cilandak Barat, Kec. Cilandak, "
+              "Kota Adm. Jakarta Selatan, Provinsi DKI Jakarta",
+    "email": "hengky@nexateknologigroup.com",
+    "status_pkp": "non-pkp",
+    "penanda_nama": "Hengky Darmawan",
+    "rekening": "3366019000",
+    "rekening_atas_nama": "PT. Nexa Teknologi Group",
+    "ppn_mode": "tidak",
+    "termin": "dibayar penuh di muka sebelum layanan diaktifkan atau diperpanjang",
+    "waktu_kerja": "",
+    "tempo_hari": "14",
+}
+
+PENGATURAN_NXTG = {**IDENTITAS_NXTG, **buat.pola_bawaan("nxtg"), **buat.teks_menu("nxtg")}
+
+
+def bawaan():
+    """Pengaturan bawaan menu aktif."""
+    return PENGATURAN_NXTG if _menu.get() == "nxtg" else PENGATURAN_BAWAAN
 
 
 # ─── Koneksi ──────────────────────────────────────────────────────────────────
 
 def get_conn():
-    global _conn
     with _lock:
-        if _conn is None:
-            DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-            c = sqlite3.connect(str(DB_PATH), check_same_thread=False)
+        jalur = _path()
+        c = _conns.get(str(jalur))
+        if c is None:
+            jalur.parent.mkdir(parents=True, exist_ok=True)
+            c = sqlite3.connect(str(jalur), check_same_thread=False)
             c.row_factory = sqlite3.Row
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(SKEMA)
             c.commit()
-            _conn = c
-        return _conn
+            _conns[str(jalur)] = c
+        return c
 
 
 def init():
-    """Buat database + tabel, dan daftarkan diri ke cadangan harian."""
-    get_conn()
+    """Buat kedua database + tabel, dan daftarkan diri ke cadangan harian."""
+    for nama in buat.MENU:
+        with menu(nama):
+            get_conn()
     # backup.buat_backup() hanya mengulangi db.RUANG_PATH, jadi database ini
     # harus mendaftarkan diri atau invoice tidak akan pernah ikut tercadangkan.
     backup.EKSTRA["dokumen"] = DB_PATH
+    backup.EKSTRA["nxtg"] = DB_PATH_NXTG
 
 
 def _now():
@@ -237,19 +297,34 @@ def _json(teks, bawaan):
 
 def pengaturan():
     """Pengaturan dokumen; angka sudah berupa int, bukan string."""
+    awal = bawaan()
     with _lock:
-        nilai = db.kv_ambil(get_conn(), PENGATURAN_BAWAAN, KOSONG_BOLEH)
+        nilai = db.kv_ambil(get_conn(), awal, KOSONG_BOLEH)
     for k in ANGKA:
         try:
             nilai[k] = int(str(nilai[k]).strip() or 0)
         except ValueError:
-            nilai[k] = int(PENGATURAN_BAWAAN[k])
+            nilai[k] = int(awal[k])
     return nilai
 
 
 def simpan_pengaturan(nilai):
+    """
+    Simpan pengaturan. Kalimat (teks_*) yang sama persis dengan bawaan TIDAK
+    disimpan dan barisnya dihapus: tombol Simpan mengirim semua kolom, dan kalau
+    bawaannya ikut tersimpan, perbaikan kalimat bawaan di versi berikutnya tidak
+    pernah sampai ke dokumen (tertimpa salinan lamanya sendiri).
+    """
+    awal = bawaan()
+    nilai = dict(nilai or {})
+    sama = [k for k, v in nilai.items()
+            if k.startswith("teks_") and k in awal and str(v).strip() == str(awal[k]).strip()]
     with _lock:
-        db.kv_simpan(get_conn(), PENGATURAN_BAWAAN, nilai)
+        conn = get_conn()
+        for k in sama:
+            nilai.pop(k)
+            conn.execute("DELETE FROM pengaturan WHERE kunci = ?", (k,))
+        db.kv_simpan(conn, awal, nilai)
     return pengaturan()
 
 
@@ -526,6 +601,12 @@ def mulai_dokumen(jenis, d, total, atur, induk_id=None):
                                      (int(induk_id),)).fetchone()
                 if not induk:
                     raise ValueError("Dokumen yang direvisi tidak ditemukan")
+                if induk["induk_id"]:
+                    # Revisi dari sebuah revisi dihitung dari dokumen ASLINYA;
+                    # kalau tidak, merevisi -R1 menghasilkan -R1 lagi.
+                    induk = conn.execute("SELECT * FROM dokumen WHERE id = ?",
+                                         (int(induk["induk_id"]),)).fetchone() or induk
+                    induk_id = induk["id"]
                 rev = int(conn.execute(
                     "SELECT COUNT(*) FROM dokumen WHERE induk_id = ?",
                     (int(induk_id),)).fetchone()[0]) + 1
@@ -562,6 +643,39 @@ def mulai_dokumen(jenis, d, total, atur, induk_id=None):
         except Exception:
             conn.rollback()
             raise
+
+
+def perbarui_dokumen(dok_id, d, total, atur, docx_rel, pdf_rel=""):
+    """
+    Timpa isi dokumen yang sudah terbit — NOMOR, urut, dan periodenya tetap.
+
+    Dipakai tombol "Perbarui": user membetulkan isian lalu generate ulang tanpa
+    menerbitkan nomor baru (dulu tiap klik Buat = SPH baru, dan pelanggan yang
+    sama punya beberapa penawaran yang membingungkan).
+    """
+    with _lock:
+        conn = get_conn()
+        lama = conn.execute("SELECT * FROM dokumen WHERE id = ?", (int(dok_id),)).fetchone()
+        if not lama:
+            raise ValueError("Dokumen yang diperbarui tidak ditemukan")
+        jenis = lama["jenis"]
+        conn.execute(
+            "UPDATE dokumen SET tanggal = ?, pelanggan_nama = ?, pelanggan_kota = ?,"
+            " place_key = ?, ruang = ?, perihal = ?, hal = ?, data = ?, items = ?,"
+            " syarat = ?, ppn_mode = ?,"
+            f" {', '.join(f'{k} = ?' for k in KOLOM_DOK_UANG)},"
+            " docx = ?, pdf = ?, status = 'jadi', diubah = ? WHERE id = ?",
+            [d["tanggal"].isoformat(), d.get("pelanggan_nama"),
+             d.get("pelanggan_kota") or "", d.get("place_key") or "", d.get("ruang") or "",
+             d.get("perihal") or "", buat.hal_dokumen(jenis, d),
+             json.dumps(d, ensure_ascii=False, default=str),
+             json.dumps(total["baris"], ensure_ascii=False, default=str),
+             json.dumps(buat.syarat_otomatis(d, atur, jenis), ensure_ascii=False),
+             total["ppn_mode"]]
+            + [int(total[k]) for k in KOLOM_DOK_UANG]
+            + [docx_rel, pdf_rel or "", _now(), int(dok_id)])
+        conn.commit()
+    return dokumen_get(dok_id)
 
 
 def selesaikan_dokumen(dok_id, docx_rel, pdf_rel=""):
@@ -637,13 +751,15 @@ def dokumen_hitung(jenis="", q=""):
 
 
 def dokumen_hapus(dok_id):
-    """Hapus catatan dokumen. Nomornya TIDAK dilepas — nomor yang sudah
-    terbit tidak boleh dipakai ulang oleh dokumen lain."""
+    """
+    Tandai dokumen BATAL (dulu: hapus baris). Catatannya tetap ada untuk jejak
+    pembukuan, hilang dari riwayat & statistik, dan nomornya TIDAK dilepas —
+    nomor yang sudah terbit tidak boleh dipakai ulang oleh dokumen lain.
+    """
     with _lock:
         conn = get_conn()
-        conn.execute("UPDATE nomor SET dokumen_id = NULL WHERE dokumen_id = ?",
-                     (int(dok_id),))
-        conn.execute("DELETE FROM dokumen WHERE id = ?", (int(dok_id),))
+        conn.execute("UPDATE dokumen SET status = 'batal', diubah = ? WHERE id = ?",
+                     (_now(), int(dok_id)))
         conn.commit()
 
 

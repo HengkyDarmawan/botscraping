@@ -60,6 +60,7 @@ _SUMBER_DIPANTAU = (
     "scrapers/kualitas.py", "scrapers/kontak.py", "scrapers/pesan_web.py",
     "scrapers/docx_inti.py", "scrapers/dokumen_buat.py",
     "dokumen_db.py", "dokumen_routes.py",
+    "proposal_db.py", "proposal_routes.py", "scrapers/proposal_ai.py", "scrapers/proposal_docx.py",
     "scrapers/nexstadia.py", "db_nexstadia.py", "nexstadia_routes.py",
     "scrapers/nexaevent.py", "scrapers/threads.py", "db_nexaevent.py", "nexaevent_routes.py",
     "db_mapping.py", "mapping_routes.py", "mapping/excel_baca.py", "mapping/excel_tulis.py",
@@ -1461,6 +1462,13 @@ ai_routes.pasang(app, _new_job, _jalankan, job_berjalan, parser_filter={
 import dokumen_routes  # noqa: E402
 
 dokumen_routes.pasang(app)
+
+
+# ─── Menu Proposal AI (NXTG) ──────────────────────────────────────────────────
+
+import proposal_routes  # noqa: E402
+
+proposal_routes.pasang(app)
 
 
 # ─── Menu Mapping Harga (Distributor Komponen) ───────────────────────────────

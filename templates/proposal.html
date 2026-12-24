@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Proposal AI | LeadScraper Pro{% endblock %}
+{% block page_title %}<span style="color:#006FFF">NXTG</span> · Proposal AI{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+  <button class="btn btn-primary" id="btnBaru"><i class="bi bi-magic me-1"></i>Buat proposal baru</button>
+  <a href="/nxtg/proposal/templat" class="btn btn-outline-secondary"><i class="bi bi-layout-text-window me-1"></i>Ubah template</a>
+  <button class="btn btn-outline-secondary" data-bs-toggle="modal" data-bs-target="#modalAtur"><i class="bi bi-gear me-1"></i>Pengaturan proposal</button>
+  <form class="ms-auto"><select name="status" class="form-select form-select-sm" aria-label="Saring status" onchange="this.form.submit()">
+    <option value="">Semua status</option>
+    {% for k, v in pilihan_status.items() %}<option value="{{ k }}" {% if k == status %}selected{% endif %}>{{ v }}</option>{% endfor %}
+  </select></form>
+</div>
+
+<div class="card"><div class="card-body p-0">
+{% if proposal %}
+  <div class="table-responsive"><table class="table table-hover align-middle mb-0">
+    <thead class="table-light"><tr><th>Klien</th><th>Proposal</th><th>Nomor</th><th class="text-end">Total</th><th>Status</th><th>Diubah</th><th></th></tr></thead>
+    <tbody>
+    {% for p in proposal %}
+      <tr>
+        <td>{{ p.draf.klien.nama or 'Belum ada nama' }}</td>
+        <td><a href="/nxtg/proposal/{{ p.id }}">{{ p.draf.judul or 'Draf baru' }}</a></td>
+        <td class="small text-nowrap">{{ p.nomor or '-' }}</td>
+        <td class="text-end text-nowrap">{% if p.total %}Rp {{ '{:,}'.format(p.total).replace(',', '.') }}{% else %}-{% endif %}</td>
+        <td><span class="badge {{ {'menang': 'text-bg-success', 'terkirim': 'text-bg-primary', 'siap': 'text-bg-info', 'kalah': 'text-bg-secondary'}.get(p.status, 'text-bg-light border') }}">{{ p.status_label }}</span>
+          {% if p.follow_up %}<div class="small {{ 'text-danger fw-semibold' if p.telat else 'text-muted' }}">Follow-up {{ p.follow_up }}</div>{% endif %}</td>
+        <td class="small text-nowrap">{{ p.diubah[:16].replace('T', ' ') }}</td>
+        <td class="text-nowrap">{% if p.pdf %}<a href="/nxtg/proposal/{{ p.id }}/berkas/pdf" class="btn btn-sm btn-outline-danger" title="Unduh PDF" aria-label="Unduh PDF"><i class="bi bi-file-earmark-pdf"></i></a>{% endif %}
+          {% if p.status == 'menang' %}<a href="/nxtg/proposal/{{ p.id }}/invoice" class="btn btn-sm btn-outline-primary">Buat invoice</a>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody></table></div>
+{% else %}
+  <div class="text-center py-5 px-3">
+    <h5>{{ 'Tidak ada proposal dengan status ini' if status else 'Belum ada proposal' }}</h5>
+    {% if not status %}<p class="text-muted mb-0">Tekan "Buat proposal baru", lalu tempel chat klien dari Instagram, WhatsApp, atau media sosial lain.</p>{% endif %}
+  </div>
+{% endif %}
+</div></div>
+
+<div class="modal fade" id="modalAtur" tabindex="-1" aria-labelledby="judulAtur"><div class="modal-dialog modal-lg"><div class="modal-content">
+  <div class="modal-header"><h5 class="modal-title" id="judulAtur">Pengaturan proposal</h5><button class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button></div>
+  <div class="modal-body">
+    <label class="form-label" for="ai_model">Model AI (lewat Helipod)</label>
+    <select class="form-select" id="ai_model">
+      {% for k, m in model.items() %}<option value="{{ k }}" {% if k == setelan.ai_model %}selected{% endif %}>{{ m[0] }}{% if loop.first %} (disarankan){% endif %}</option>{% endfor %}
+    </select>
+    <div class="form-text mb-3">Memakai kunci Helipod yang sama dengan validasi AI. Biaya tiap balasan tampil di chat.</div>
+    <label class="form-label" for="profil">Tentang NXTG</label>
+    <textarea class="form-control" id="profil" rows="4" placeholder="Siapa NXTG, sejak kapan, dan apa yang dikerjakan">{{ setelan.profil }}</textarea>
+    <div class="form-text mb-3">Dicetak apa adanya di proposal. AI tidak boleh menulis klaim yang tidak ada di sini.</div>
+    <label class="form-label" for="portofolio">Portofolio, satu per baris</label>
+    <textarea class="form-control" id="portofolio" rows="4" placeholder="Nama klien, pekerjaan, dan alamat website">{{ setelan.portofolio }}</textarea>
+    <div class="form-text mb-3">Isi hanya proyek yang sudah selesai dan boleh disebut.</div>
+    <label class="form-label" for="pola_nomor">Pola nomor proposal</label>
+    <input class="form-control" id="pola_nomor" value="{{ setelan.pola_nomor }}">
+    <div class="text-danger small mt-2" id="galatAtur" role="alert"></div>
+  </div>
+  <div class="modal-footer"><button class="btn btn-primary" id="btnSimpanAtur">Simpan pengaturan</button></div>
+</div></div></div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(() => {
+  const kirim = async (url, isi) => (await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(isi || {})})).json();
+  document.getElementById('btnBaru').onclick = async e => {
+    e.currentTarget.disabled = true;
+    location.href = (await kirim('/nxtg/proposal/baru')).url;
+  };
+  document.getElementById('btnSimpanAtur').onclick = async () => {
+    const isi = {};
+    ['ai_model', 'profil', 'portofolio', 'pola_nomor'].forEach(k => { isi[k] = document.getElementById(k).value; });
+    const h = await kirim('/nxtg/proposal/pengaturan', isi);
+    if (h.ok) location.reload(); else document.getElementById('galatAtur').textContent = h.error;
+  };
+})();
+</script>
+{% endblock %}

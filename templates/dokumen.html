@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Riwayat Dokumen — LeadScraper Pro{% endblock %}
-{% block page_title %}Riwayat Dokumen{% endblock %}
+{% block title %}{% if menu == 'nxtg' %}Riwayat NXTG{% else %}Riwayat Dokumen{% endif %} — LeadScraper Pro{% endblock %}
+{% block page_title %}{% if menu == 'nxtg' %}<span style="color:#006FFF">NXTG</span> · Riwayat Penawaran &amp; Invoice{% else %}Riwayat Dokumen{% endif %}{% endblock %}
 
 {% block content %}
 <style>
@@ -35,10 +35,10 @@
 </div>
 
 <div class="d-flex flex-wrap gap-2 align-items-end mb-3">
-  <a href="/dokumen/baru" class="btn btn-primary">
+  <a href="{{ P }}/dokumen/baru" class="btn btn-primary">
     <i class="bi bi-file-earmark-plus me-1"></i>Buat Dokumen
   </a>
-  <a href="/dokumen/produk" class="btn btn-outline-secondary">
+  <a href="{{ P }}/dokumen/produk" class="btn btn-outline-secondary">
     <i class="bi bi-box-seam me-1"></i>Katalog Produk
   </a>
   <button class="btn btn-outline-secondary" onclick="Pengaturan.buka()">
@@ -79,29 +79,51 @@
             <td class="small">{{ d.pelanggan_nama }}</td>
             <td class="small text-muted">{{ d.perihal }}</td>
             <td class="text-end text-nowrap small">
-              {% if d.total %}Rp {{ '{:,}'.format(d.total).replace(',', '.') }}{% else %}—{% endif %}
+              {% if d.total %}Rp {{ '{:,}'.format(d.total).replace(',', '.') }}{% else %}-{% endif %}
             </td>
             <td class="text-nowrap">
               {% if d.pdf %}
-              <a href="/dokumen/berkas/{{ d.pdf }}" class="btn btn-sm btn-outline-danger py-0"
+              <a href="{{ P }}/dokumen/berkas/{{ d.pdf }}" class="btn btn-sm btn-outline-danger py-0"
                  title="Unduh PDF"><i class="bi bi-file-earmark-pdf"></i></a>
-              <a href="/dokumen/berkas/{{ d.pdf }}?lihat=1" target="_blank"
+              <a href="{{ P }}/dokumen/berkas/{{ d.pdf }}?lihat=1" target="_blank"
                  class="btn btn-sm btn-outline-secondary py-0" title="Lihat PDF"><i class="bi bi-eye"></i></a>
               {% endif %}
               {% if d.docx %}
-              <a href="/dokumen/berkas/{{ d.docx }}" class="btn btn-sm btn-outline-primary py-0"
+              <a href="{{ P }}/dokumen/berkas/{{ d.docx }}" class="btn btn-sm btn-outline-primary py-0"
                  title="Unduh Word"><i class="bi bi-file-earmark-word"></i></a>
               {% endif %}
             </td>
             <td class="text-nowrap">
-              <a href="/dokumen/baru?duplikat={{ d.id }}&jenis={{ d.jenis }}"
+              {% if d.jenis in ('penawaran', 'penawaran_layanan') %}
+              <a href="{{ P }}/dokumen/baru?dari={{ d.id }}&jenis={{ 'invoice_layanan' if d.jenis == 'penawaran_layanan' else 'invoice' }}"
+                 class="btn btn-sm btn-outline-primary py-0" title="Penawaran disetujui → buat invoice dengan data yang sama">
+                <i class="bi bi-receipt"></i> Invoice</a>
+              {% elif d.jenis in ('invoice', 'invoice_layanan') %}
+              <a href="{{ P }}/dokumen/baru?dari={{ d.id }}&jenis=kwitansi"
+                 class="btn btn-sm btn-outline-primary py-0" title="Invoice sudah dibayar → buat {{ 'kuitansi' if P else 'kwitansi' }}">
+                <i class="bi bi-cash-coin"></i> {{ 'Kuitansi' if P else 'Kwitansi' }}</a>
+              {% if d.berikut %}
+              <a href="{{ P }}/dokumen/baru?dari={{ d.id }}&jenis=invoice_layanan"
+                 class="btn btn-sm btn-success py-0"
+                 title="Buat invoice tahap {{ d.berikut[0] }} ({{ d.berikut[1] }}) dengan isian yang sama">
+                <i class="bi bi-receipt"></i> Tagih {{ d.berikut[1]|lower }}</a>
+              {% elif d.lanjutan %}
+              <span class="badge text-bg-light border" title="Tahap berikutnya sudah ditagih">
+                <i class="bi bi-check2"></i> {{ d.lanjutan }}</span>
+              {% endif %}
+              {% endif %}
+              <a href="{{ P }}/dokumen/baru?edit={{ d.id }}&jenis={{ d.jenis }}"
+                 class="btn btn-sm btn-outline-secondary py-0" title="Ubah isian dan generate ulang. Nomor tetap, tidak menambah dokumen.">
+                <i class="bi bi-pencil"></i> Edit</a>
+              <a href="{{ P }}/dokumen/baru?duplikat={{ d.id }}&jenis={{ d.jenis }}"
                  class="btn btn-sm btn-outline-success py-0" title="Buat lagi dengan data yang sama">
                 <i class="bi bi-files"></i> Duplikat</a>
-              <a href="/dokumen/baru?revisi={{ d.id }}&jenis={{ d.jenis }}"
+              <a href="{{ P }}/dokumen/baru?revisi={{ d.id }}&jenis={{ d.jenis }}"
                  class="btn btn-sm btn-outline-warning py-0" title="Revisi: nomor dapat akhiran -R">
                 <i class="bi bi-arrow-repeat"></i> Revisi</a>
-              <button class="btn btn-sm btn-outline-danger py-0 btn-hapus-dok" title="Hapus catatan">
-                <i class="bi bi-trash"></i></button>
+              <button class="btn btn-sm btn-outline-danger py-0 btn-hapus-dok"
+                      title="Batalkan dokumen (catatan disimpan, nomor tidak dipakai ulang)">
+                <i class="bi bi-x-circle"></i></button>
             </td>
           </tr>
           {% endfor %}
@@ -112,7 +134,7 @@
     {% else %}
     <div class="p-4 text-center text-muted">
       <i class="bi bi-folder2-open fs-1 d-block mb-2"></i>
-      Belum ada dokumen. <a href="/dokumen/baru">Buat yang pertama</a>.
+      Belum ada dokumen. <a href="{{ P }}/dokumen/baru">Buat yang pertama</a>.
     </div>
     {% endif %}
   </div>
@@ -123,12 +145,12 @@
   <div class="modal-dialog modal-lg modal-dialog-scrollable">
     <div class="modal-content">
       <div class="modal-header">
-        <h5 class="modal-title"><i class="bi bi-gear me-2"></i>Pengaturan Dokumen</h5>
+        <h5 class="modal-title"><i class="bi bi-gear me-2"></i>Pengaturan {{ menu_label }}</h5>
         <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
       </div>
       <div class="modal-body">
         <p class="text-muted small">
-          Diisi sekali saja. Kolom bertanda <span class="wajib">*</span> wajib —
+          Diisi sekali saja. Kolom bertanda <span class="wajib">*</span> wajib diisi;
           dokumen tidak bisa dibuat sebelum semuanya terisi.
         </p>
 
@@ -213,6 +235,38 @@
         </div>
 
         <div class="accordion" id="akordeonAtur">
+          <!-- Tanda tangan digital: digambar sekali, dipakai di dokumen yang dicentang. -->
+          <div class="accordion-item">
+            <h2 class="accordion-header">
+              <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse"
+                      data-bs-target="#aturTtd">Tanda tangan digital
+                <span class="badge ms-2 {{ 'text-bg-success' if ttd_ada else 'text-bg-secondary' }}" id="lencanaTtd">
+                  {{ 'tersimpan' if ttd_ada else 'belum ada' }}</span></button>
+            </h2>
+            <div id="aturTtd" class="accordion-collapse collapse" data-bs-parent="#akordeonAtur">
+              <div class="accordion-body">
+                <p class="small text-muted mb-2">
+                  Gambar tanda tangan Anda sekali di kotak ini (mouse, touchpad, atau jari di HP/tablet),
+                  lalu Simpan. Di form, centang <em>Bubuhkan tanda tangan digital</em> untuk dokumen yang
+                  perlu. PDF dan Word ikut bertanda tangan. Tanpa cap perusahaan.
+                </p>
+                <canvas id="kanvasTtd" width="600" height="200"
+                        style="width:100%;max-width:600px;height:200px;border:1px dashed #adb5bd;border-radius:6px;touch-action:none;background:#fff;cursor:crosshair"></canvas>
+                <div class="d-flex gap-2 mt-2 flex-wrap align-items-center">
+                  <button type="button" class="btn btn-sm btn-primary" onclick="Ttd.simpan()">
+                    <i class="bi bi-check-lg me-1"></i>Simpan tanda tangan</button>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" onclick="Ttd.bersihkan()">Ulangi</button>
+                  <button type="button" class="btn btn-sm btn-outline-danger ms-auto" onclick="Ttd.hapus()"
+                          id="btnHapusTtd" {% if not ttd_ada %}disabled{% endif %}>Hapus yang tersimpan</button>
+                </div>
+                <div id="pesanTtd" class="small mt-2"></div>
+                <div class="mt-2 small text-muted">Tersimpan saat ini:</div>
+                <img id="gambarTtd" alt="" style="max-height:60px;max-width:240px"
+                     {% if ttd_ada %}src="{{ P }}/dokumen/ttd"{% else %}class="d-none"{% endif %}>
+              </div>
+            </div>
+          </div>
+
           <div class="accordion-item">
             <h2 class="accordion-header">
               <button class="accordion-button collapsed" type="button" data-bs-toggle="collapse"
@@ -337,7 +391,7 @@ const Pengaturan = (() => {
   async function buka() {
     modal = modal || new bootstrap.Modal(document.getElementById('modalPengaturan'));
     modal.show();
-    const d = await (await fetch('/dokumen/pengaturan')).json();
+    const d = await (await fetch('{{ P }}/dokumen/pengaturan')).json();
     if (!d.ok) return;
     kolom().forEach((n) => {
       const nilai = d.atur[n.dataset.atur];
@@ -349,7 +403,7 @@ const Pengaturan = (() => {
     const muatan = {};
     kolom().forEach((n) => { muatan[n.dataset.atur] = n.value; });
     const pesan = document.getElementById('pesanAtur');
-    const d = await (await fetch('/dokumen/pengaturan', {
+    const d = await (await fetch('{{ P }}/dokumen/pengaturan', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(muatan),
     })).json();
@@ -371,19 +425,118 @@ const Pengaturan = (() => {
   return { buka, simpan };
 })();
 
-// ─── Hapus catatan dokumen ────────────────────────────────────────────────────
+// ─── Tanda tangan digital ─────────────────────────────────────────────────────
+// Digambar di kanvas 2x resolusi, lalu dipangkas ke area goresan dan dikirim
+// sebagai PNG transparan — di dokumen tingginya dikunci 1,5 cm.
+const Ttd = (() => {
+  const kanvas = document.getElementById('kanvasTtd');
+  const ctx = kanvas.getContext('2d');
+  const SKALA = 2;
+  kanvas.width = 600 * SKALA; kanvas.height = 200 * SKALA;
+  let gambar = false, adaGores = false, akhir = null;
+
+  function titik(ev) {
+    const r = kanvas.getBoundingClientRect();
+    return [(ev.clientX - r.left) * kanvas.width / r.width,
+            (ev.clientY - r.top) * kanvas.height / r.height];
+  }
+  function kuas() {
+    ctx.lineWidth = 2.6 * SKALA; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#0b2a6f';   // biru tinta pulpen, tetap terbaca bila dicetak hitam-putih
+  }
+  kanvas.addEventListener('pointerdown', (ev) => {
+    gambar = true; akhir = titik(ev); kanvas.setPointerCapture(ev.pointerId);
+    kuas(); ctx.beginPath(); ctx.arc(akhir[0], akhir[1], 1.2 * SKALA, 0, Math.PI * 2);
+    ctx.fillStyle = '#0b2a6f'; ctx.fill(); adaGores = true;
+  });
+  kanvas.addEventListener('pointermove', (ev) => {
+    if (!gambar) return;
+    const p = titik(ev);
+    kuas(); ctx.beginPath(); ctx.moveTo(akhir[0], akhir[1]);
+    // titik tengah → garis halus tanpa patah-patah
+    const m = [(akhir[0] + p[0]) / 2, (akhir[1] + p[1]) / 2];
+    ctx.quadraticCurveTo(akhir[0], akhir[1], m[0], m[1]); ctx.lineTo(p[0], p[1]);
+    ctx.stroke(); akhir = p;
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((n) =>
+    kanvas.addEventListener(n, () => { gambar = false; }));
+
+  function bersihkan() {
+    ctx.clearRect(0, 0, kanvas.width, kanvas.height); adaGores = false;
+    document.getElementById('pesanTtd').textContent = '';
+  }
+
+  function pangkas() {
+    const { width: w, height: h } = kanvas;
+    const px = ctx.getImageData(0, 0, w, h).data;
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (px[(y * w + x) * 4 + 3] > 8) {
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+      }
+    }
+    if (x1 < 0) return null;
+    const tepi = 6 * SKALA;
+    x0 = Math.max(0, x0 - tepi); y0 = Math.max(0, y0 - tepi);
+    x1 = Math.min(w - 1, x1 + tepi); y1 = Math.min(h - 1, y1 + tepi);
+    const c = document.createElement('canvas');
+    c.width = x1 - x0 + 1; c.height = y1 - y0 + 1;
+    c.getContext('2d').drawImage(kanvas, x0, y0, c.width, c.height, 0, 0, c.width, c.height);
+    return c.toDataURL('image/png');
+  }
+
+  function tampil(ada) {
+    const img = document.getElementById('gambarTtd');
+    img.classList.toggle('d-none', !ada);
+    if (ada) img.src = '{{ P }}/dokumen/ttd?v=' + Date.now(); else img.removeAttribute('src');
+    document.getElementById('btnHapusTtd').disabled = !ada;
+    const l = document.getElementById('lencanaTtd');
+    l.textContent = ada ? 'tersimpan' : 'belum ada';
+    l.className = 'badge ms-2 ' + (ada ? 'text-bg-success' : 'text-bg-secondary');
+  }
+
+  async function simpan() {
+    const pesan = document.getElementById('pesanTtd');
+    const png = adaGores ? pangkas() : null;
+    if (!png) { pesan.innerHTML = '<span class="text-danger">Kotak masih kosong, gambar dulu.</span>'; return; }
+    const d = await (await fetch('{{ P }}/dokumen/ttd', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ png }),
+    })).json();
+    if (!d.ok) { pesan.innerHTML = `<span class="text-danger">${escapeHtml(d.error)}</span>`; return; }
+    bersihkan(); tampil(true);
+    pesan.innerHTML = '<span class="text-success">Tanda tangan tersimpan.</span>';
+  }
+
+  async function hapus() {
+    if (!confirm('Hapus tanda tangan digital yang tersimpan?')) return;
+    const d = await (await fetch('{{ P }}/dokumen/ttd', { method: 'DELETE' })).json();
+    if (d.ok) tampil(false);
+  }
+
+  return { simpan, bersihkan, hapus };
+})();
+
+// Tautan "Buat di Pengaturan" dari form → buka modal langsung di bagian ttd.
+if (location.hash === '#ttd') {
+  Pengaturan.buka();
+  bootstrap.Collapse.getOrCreateInstance(document.getElementById('aturTtd')).show();
+}
+
+// ─── Batalkan dokumen ─────────────────────────────────────────────────────────
 document.querySelectorAll('.btn-hapus-dok').forEach((b) => {
   b.addEventListener('click', async () => {
     const tr = b.closest('tr');
-    if (!confirm(`Hapus catatan dokumen ${tr.dataset.nomor}?\n\n`
-      + 'Berkas DOCX/PDF-nya tetap ada di folder output. Nomor ini tidak akan '
-      + 'dipakai ulang oleh dokumen lain.')) return;
-    const d = await (await fetch('/dokumen/hapus', {
+    if (!confirm(`Batalkan dokumen ${tr.dataset.nomor}?\n\n`
+      + 'Dokumen hilang dari riwayat, tapi catatannya tetap disimpan dan berkas '
+      + 'DOCX/PDF-nya tetap ada di folder output. Nomor ini tidak akan dipakai '
+      + 'ulang oleh dokumen lain.')) return;
+    const d = await (await fetch('{{ P }}/dokumen/hapus', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: tr.dataset.id }),
     })).json();
     if (d.ok) tr.remove();
-    else alert(d.error || 'Gagal menghapus');
+    else alert(d.error || 'Gagal membatalkan');
   });
 });
 </script>

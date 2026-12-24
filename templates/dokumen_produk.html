@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Katalog Produk — LeadScraper Pro{% endblock %}
-{% block page_title %}Katalog Produk{% endblock %}
+{% block title %}{% if menu == 'nxtg' %}Katalog Paket NXTG{% else %}Katalog Produk{% endif %} — LeadScraper Pro{% endblock %}
+{% block page_title %}{% if menu == 'nxtg' %}<span style="color:#006FFF">NXTG</span> · Katalog Paket Website / Hosting / Domain{% else %}Katalog Produk{% endif %}{% endblock %}
 
 {% block content %}
 <style>
@@ -19,7 +19,7 @@
   <button class="btn btn-outline-secondary" onclick="Produk.ekspor()">
     <i class="bi bi-download me-1"></i>Ekspor katalog
   </button>
-  <a href="/dokumen/baru" class="btn btn-outline-primary ms-auto">
+  <a href="{{ P }}/dokumen/baru" class="btn btn-outline-primary ms-auto">
     <i class="bi bi-file-earmark-plus me-1"></i>Buat Dokumen
   </a>
 </div>
@@ -216,7 +216,7 @@ const Produk = (() => {
       syarat_bawaan: el('p_syarat').value,
       aktif: el('p_aktif').checked ? 1 : 0,
     };
-    const d = await (await fetch('/dokumen/produk/simpan', {
+    const d = await (await fetch('{{ P }}/dokumen/produk/simpan', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(muatan),
     })).json();
@@ -229,7 +229,7 @@ const Produk = (() => {
   }
 
   async function ekspor() {
-    const d = await (await fetch('/dokumen/produk/ekspor')).json();
+    const d = await (await fetch('{{ P }}/dokumen/produk/ekspor')).json();
     if (!d.ok) { alert(d.error || 'Gagal'); return; }
     window.location = d.url;
   }
@@ -256,7 +256,7 @@ const Impor = (() => {
     const data = new FormData();
     data.append('berkas', berkas);
     pesan.innerHTML = '<div class="spinner-border spinner-border-sm"></div> Memproses...';
-    const d = await (await fetch('/dokumen/produk/impor', { method: 'POST', body: data })).json();
+    const d = await (await fetch('{{ P }}/dokumen/produk/impor', { method: 'POST', body: data })).json();
     if (!d.ok) {
       pesan.innerHTML = `<div class="alert alert-danger py-2 small mb-0">${escapeHtml(d.error)}</div>`;
       return;
@@ -281,7 +281,7 @@ document.querySelectorAll('#tabelProduk tr[data-produk]').forEach((tr) => {
   tr.querySelector('.btn-edit').addEventListener('click', () => Produk.edit(p));
   tr.querySelector('.btn-hapus').addEventListener('click', async () => {
     if (!confirm(`Hapus produk "${p.nama}" dari katalog?`)) return;
-    const d = await (await fetch('/dokumen/produk/hapus', {
+    const d = await (await fetch('{{ P }}/dokumen/produk/hapus', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: p.id }),
     })).json();

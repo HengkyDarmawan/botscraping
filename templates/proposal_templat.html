@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Template Proposal | LeadScraper Pro{% endblock %}
+{% block page_title %}<span style="color:#006FFF">NXTG</span> · Template Proposal{% endblock %}
+
+{% block content %}
+<p class="text-muted">AI memakai template ini sebagai kerangka, lalu menyesuaikannya dengan permintaan klien. Lama pengerjaan di bawah masih angka awal, jadi sesuaikan dengan kecepatan tim Anda. <a href="/nxtg/proposal">Kembali ke daftar proposal</a></p>
+<div class="accordion" id="daftarTemplat">
+{% for k, t in templat.items() %}
+  <div class="accordion-item" data-kunci="{{ k }}">
+    <h2 class="accordion-header"><button class="accordion-button collapsed" data-bs-toggle="collapse" data-bs-target="#t_{{ k }}">
+      <span class="fw-semibold me-2">{{ t.nama }}</span>{% if t.diubah %}<span class="badge text-bg-info">Sudah Anda ubah</span>{% endif %}</button></h2>
+    <div class="accordion-collapse collapse" id="t_{{ k }}" data-bs-parent="#daftarTemplat"><div class="accordion-body row g-3">
+      {% for kolom, label, bantu, baris in [
+        ('nama', 'Nama template', '', 1),
+        ('untuk', 'Dipakai untuk', 'Membantu AI memilih template yang tepat.', 1),
+        ('lingkup', 'Lingkup pekerjaan', 'Judul bagian tanpa tanda minus, isinya diawali tanda minus.', 9),
+        ('tahapan', 'Tahapan', 'Satu tahap per baris: nama | hari kerja | hasil', 9),
+        ('tidak_termasuk', 'Tidak termasuk', 'Satu per baris.', 5),
+        ('dari_klien', 'Yang diperlukan dari klien', 'Satu per baris.', 5),
+        ('tanya', 'Pertanyaan untuk klien', 'AI memilih paling banyak tiga yang belum terjawab.', 5)] %}
+      <div class="{{ 'col-md-6' if kolom != 'tanya' else 'col-12' }}">
+        <label class="form-label" for="{{ k }}_{{ kolom }}">{{ label }}</label>
+        {% if baris == 1 %}<input class="form-control" id="{{ k }}_{{ kolom }}" data-kolom="{{ kolom }}" value="{{ t[kolom] }}">
+        {% else %}<textarea class="form-control" id="{{ k }}_{{ kolom }}" data-kolom="{{ kolom }}" rows="{{ baris }}">{{ t[kolom] }}</textarea>{% endif %}
+        {% if bantu %}<div class="form-text">{{ bantu }}</div>{% endif %}
+      </div>
+      {% endfor %}
+      <div class="col-12"><button class="btn btn-primary simpan">Simpan template</button>
+        {% if t.diubah %}<button class="btn btn-outline-secondary ms-2 pulih">Kembalikan ke bawaan</button>{% endif %}
+        <span class="ms-2 small pesan" role="status"></span></div>
+    </div></div>
+  </div>
+{% endfor %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.querySelectorAll('.accordion-item').forEach(el => {
+  const url = '/nxtg/proposal/templat/' + el.dataset.kunci;
+  el.querySelector('.simpan').onclick = async () => {
+    const isi = {};
+    el.querySelectorAll('[data-kolom]').forEach(x => { isi[x.dataset.kolom] = x.value; });
+    const h = await (await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(isi)})).json();
+    const p = el.querySelector('.pesan');
+    p.textContent = h.ok ? 'Template disimpan.' : h.error;
+    p.className = 'ms-2 small pesan ' + (h.ok ? 'text-success' : 'text-danger');
+  };
+  const pulih = el.querySelector('.pulih');
+  if (pulih) pulih.onclick = async () => {
+    if (!confirm('Kembalikan template ini ke isi bawaan? Perubahan Anda di template ini hilang.')) return;
+    await fetch(url, {method: 'DELETE'});
+    location.reload();
+  };
+});
+</script>
+{% endblock %}

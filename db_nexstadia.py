@@ -12,12 +12,13 @@ Flask maupun thread scraper tanpa perlu membungkusnya lagi.
 import functools
 import re
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
+from urllib.parse import urlsplit
 
 import db
 from scrapers import kontak, nexstadia
-from scrapers.nexstadia import (KATEGORI_DIKECUALIKAN, STATUS_BELUM, STATUS_SELESAI,
-                                STATUS_TANPA_EXPORT)
+from scrapers.nexstadia import (KATEGORI_DIKECUALIKAN, REVIEW_BELUM, REVIEW_OK, STATUS_BELUM,
+                                STATUS_LINKEDIN, STATUS_SELESAI, STATUS_TANPA_EXPORT)
 
 RUANG = "nexstadia"
 
@@ -189,10 +190,32 @@ def query(f=None, urut="skor", limit=50, offset=0):
     return [dict(r) for r in rows], total
 
 
+def _wajib_ai(atur=None):
+    """
+    Wajib lolos AI hanya bila validasi AI memang bisa jalan — kalau AI mati /
+    kunci kosong, antrean BD tidak boleh kosong selamanya.
+    """
+    from scrapers import validasi_ai
+    atur = atur or pengaturan()
+    return (str(atur.get("ai_wajib_siap") or "1") == "1"
+            and validasi_ai.siap(validasi_ai.atur(RUANG))[0])
+
+
+def _kunci_tab_review():
+    """Yang menunggu review: hasil AI "valid"; tanpa AI, semua yang belum direview."""
+    return "ai_setujui" if _wajib_ai() else "review"
+
+
+def tab_leads():
+    """Tab halaman Leads Venue: + review manusia. Kondisi SQL-nya di db._sql_tab."""
+    dasar = list(db.TAB_LEADS_NEXSTADIA)
+    return ([(_kunci_tab_review(), "Perlu Review")] + dasar + [("ditolak", "Ditolak")])
+
+
 @_di_ruang
 def hitung_tab(f=None):
     return db.hitung_tab(*_where(f or {}, pakai_tab=False, sertakan_disaring=True),
-                         tabs=db.TAB_LEADS_NEXSTADIA)
+                         tabs=tab_leads())
 
 
 @_di_ruang
@@ -224,6 +247,7 @@ def cabor_unik():
 
 @_di_ruang
 def stats():
+    tab_review = _kunci_tab_review()
     with db._lock:
         conn = db.get_conn()
 
@@ -257,6 +281,8 @@ def stats():
             "siap_tanpa_bd": satu(dasar + f" AND COALESCE(siap_bd, 0) = 1 AND "
                                   f"COALESCE(bd, '') = '' AND "
                                   f"COALESCE(status_leads, '{STATUS_BELUM}') = ?", (STATUS_BELUM,)),
+            "perlu_review": satu(dasar + f" AND {db._sql_tab(tab_review)}"),
+            "tab_review": tab_review,
             "dilewati": satu("SELECT COUNT(*) AS n FROM dilewati"),
         }
 
@@ -346,8 +372,24 @@ def analitik():
 # ─── Tambah manual & edit lead ───────────────────────────────────────────────
 
 KOLOM_EDIT = ("nama_bisnis", "kategori", "segmen", "alamat", "kota", "telepon",
-              "email", "email_lain", "website", "instagram", "nama_pic")
+              "email", "email_lain", "website", "instagram", "nama_pic", "linkedin_pic")
 AWALAN_MANUAL = "manual:"
+
+
+def rapikan_linkedin(url):
+    """URL profil/halaman LinkedIn yang rapi, atau "" bila bukan alamat linkedin.com."""
+    v = str(url or "").strip()
+    if v and not re.match(r"https?://", v, re.I):
+        v = "https://" + v
+    try:
+        u = urlsplit(v)
+        host = (u.hostname or "").lower()
+    except ValueError:
+        return ""
+    if host != "linkedin.com" and not host.endswith(".linkedin.com"):
+        return ""
+    m = re.match(r"/(in|company)/([^/\s\"'<>]+)", u.path)
+    return f"https://www.linkedin.com/{m.group(1)}/{m.group(2)}/" if m else ""
 
 
 def _bersihkan_input(data):
@@ -365,6 +407,8 @@ def _bersihkan_input(data):
             v = "https://" + v
         elif k == "instagram" and v and not re.match(r"https?://", v, re.I):
             v = "https://www.instagram.com/" + v.lstrip("@").strip("/")
+        elif k == "linkedin_pic":
+            v = rapikan_linkedin(v)
         hasil[k] = v
     if hasil.get("segmen") and hasil["segmen"] not in nexstadia.NAMA_SEGMEN:
         hasil["segmen"] = ""
@@ -443,7 +487,7 @@ def edit_lead(place_key, data):
     berubah = {k: v for k, v in baru.items() if lama_rapi.get(k, "") != v}
     if "segmen" in baru:
         kunci.add("segmen")
-    kunci |= set(berubah) - {"nama_pic"}
+    kunci |= set(berubah) - {"nama_pic", "linkedin_pic"}
 
     row = dict(lama)
     row.update(berubah)
@@ -497,9 +541,89 @@ def nilai_ulang_semua():
 def update_crm(place_key, status=None, catatan=None, tanggal_follow_up=None,
                nama_pic=None):
     atur = pengaturan()
-    return db.update_crm(place_key, status=status, catatan=catatan,
-                         tanggal_follow_up=tanggal_follow_up, nama_pic=nama_pic,
-                         fu1_hari=atur["fu1_hari"], fu2_hari=atur["fu2_hari"])
+    undangan = status == STATUS_LINKEDIN
+    if undangan and tanggal_follow_up is None:
+        # db.update_crm (dipakai semua menu) tidak mengenal kanal LinkedIn, jadi
+        # tanggal kontak, kanal, dan jadwal follow-up-nya diisi di sini.
+        tanggal_follow_up = (datetime.now() + timedelta(days=int(atur["fu1_hari"] or 3))
+                             ).strftime("%Y-%m-%d")
+    row = db.update_crm(place_key, status=status, catatan=catatan,
+                        tanggal_follow_up=tanggal_follow_up, nama_pic=nama_pic,
+                        fu1_hari=atur["fu1_hari"], fu2_hari=atur["fu2_hari"])
+    if row and undangan:
+        kanal = set(filter(None, str(row.get("kanal_kontak") or "").split(","))) | {"linkedin"}
+        _isi(place_key, tanggal_dihubungi=_hari_ini(), kanal_kontak=",".join(sorted(kanal)))
+        row = db.get(place_key)
+    return row
+
+
+def _isi(place_key, **kolom):
+    """Tulis kolom milik user pada satu lead (nama kolom selalu dari kode, bukan input)."""
+    with db._lock:
+        conn = db.get_conn()
+        n = conn.execute(f"UPDATE businesses SET {', '.join(f'{k} = ?' for k in kolom)} "
+                         "WHERE place_key = ?", list(kolom.values()) + [place_key]).rowcount
+        conn.commit()
+    return n
+
+
+# ─── Review manusia, PIC LinkedIn, izin WA ───────────────────────────────────
+
+@_di_ruang
+def review(keys, status, catatan=None, oleh=""):
+    """
+    Setujui / tolak / kembalikan ke antrean review, lalu hitung ulang Siap BD.
+
+    Menyetujui hanya bisa setelah lead lolos AI (bila validasi AI aktif).
+    Return {jumlah, siap, dilewati: ["Nama (alasan)", ...]}.
+    """
+    if status not in nexstadia.STATUS_REVIEW:
+        raise ValueError("Status review tidak dikenal")
+    wajib_ai = status == REVIEW_OK and _wajib_ai()
+    belum = status == REVIEW_BELUM
+    diubah, dilewati = [], []
+    for k in dict.fromkeys(keys or []):
+        row = db.get(k)
+        if not row:
+            continue
+        alasan = nexstadia.alasan_ai(row) if wajib_ai else ""
+        if alasan:
+            dilewati.append(f"{row.get('nama_bisnis') or k} ({alasan})")
+            continue
+        ubah = {"status_review": status,
+                "direview_oleh": None if belum else (str(oleh or "").strip() or None),
+                "tanggal_review": None if belum else _hari_ini()}
+        if belum:
+            ubah["catatan_review"] = None
+        elif catatan is not None:
+            ubah["catatan_review"] = str(catatan).strip()[:300] or None
+        _isi(k, **ubah)
+        diubah.append(k)
+    if diubah:
+        saring_kualitas(cek_email=False)
+    siap = sum(1 for k in diubah if (db.get(k) or {}).get("siap_bd"))
+    return {"jumlah": len(diubah), "siap": siap, "dilewati": dilewati}
+
+
+@_di_ruang
+def simpan_pic(place_key, nama_pic, linkedin_pic):
+    """Catat PIC + profil LinkedIn-nya. ValueError bila URL bukan profil LinkedIn."""
+    url = rapikan_linkedin(linkedin_pic)
+    if str(linkedin_pic or "").strip() and not url:
+        raise ValueError("Isi alamat profil LinkedIn, mis. https://www.linkedin.com/in/nama")
+    _isi(place_key, nama_pic=re.sub(r"\s+", " ", str(nama_pic or "")).strip()[:80],
+         linkedin_pic=url)
+    saring_kualitas(cek_email=False)
+    return db.get(place_key)
+
+
+@_di_ruang
+def set_izin_wa(place_key, izin, oleh=""):
+    """Catat / cabut izin dihubungi lewat WhatsApp, beserta tanggal & pencatatnya."""
+    oleh = re.sub(r"\s+", " ", str(oleh or "")).strip()[:40]
+    nilai = (_hari_ini() + (f" ({oleh})" if oleh else "")) if izin else None
+    _isi(place_key, izin_wa=nilai)
+    return nilai or ""
 
 
 @_di_ruang
@@ -528,7 +652,8 @@ def saring_kualitas(cb=None, cek_email=None):
       1. (opsional) cek MX domain email yang belum pernah dicek — email ke domain
          mati dibuang, email lain naik jadi utama (db.terapkan_cek_email)
       2. nama sapaan rapi untuk template pesan (kualitas.nama_sapaan)
-      3. aturan per baris: nexstadia.alasan_belum_siap
+      3. aturan per baris: nexstadia.alasan_belum_siap (termasuk lolos AI dan
+         disetujui manusia)
       4. aturan antar-baris: satu nomor WA dipakai beberapa listing (cabang /
          listing ganda) → hanya listing dengan skor tertinggi yang siap; lead
          yang nomornya sudah dipegang BD lain juga ditahan supaya satu pemilik
@@ -544,11 +669,7 @@ def saring_kualitas(cb=None, cek_email=None):
         skor_min = nexstadia.SKOR_MIN_SIAP
     if cek_email is None:
         cek_email = str(atur.get("cek_email") or "1") == "1"
-    # Wajib lolos AI hanya bila validasi AI memang bisa jalan — kalau AI mati /
-    # kunci kosong, antrean BD tidak boleh kosong selamanya.
-    from scrapers import validasi_ai
-    wajib_ai = (str(atur.get("ai_wajib_siap") or "1") == "1"
-                and validasi_ai.siap(validasi_ai.atur(RUANG))[0])
+    wajib_ai = _wajib_ai(atur)
 
     email_dibuang = 0
     if cek_email:
@@ -565,7 +686,8 @@ def saring_kualitas(cb=None, cek_email=None):
         rows = [dict(r) for r in db.get_conn().execute(
             f"SELECT * FROM businesses WHERE {_AKTIF}").fetchall()]
 
-    # Pemilik tiap nomor WA: lead dengan BD lebih dulu, lalu skor tertinggi.
+    # Pemilik tiap nomor WA: lead dengan BD lebih dulu, lalu yang sudah disetujui,
+    # lalu skor tertinggi. Lead yang ditolak tidak boleh menahan listing lain.
     per_wa = {}
     for r in rows:
         d = _digit_wa(r.get("whatsapp_link"))
@@ -573,7 +695,9 @@ def saring_kualitas(cb=None, cek_email=None):
             per_wa.setdefault(d, []).append(r)
     utama = {}
     for d, daftar in per_wa.items():
-        daftar.sort(key=lambda x: (0 if x.get("bd") else 1, -(x.get("skor_pembeli") or 0),
+        daftar.sort(key=lambda x: (x.get("status_review") == nexstadia.REVIEW_TOLAK,
+                                   0 if x.get("bd") else 1, not nexstadia.sudah_disetujui(x),
+                                   -(x.get("skor_pembeli") or 0),
                                    x.get("first_seen_at") or ""))
         utama[d] = daftar[0]
 

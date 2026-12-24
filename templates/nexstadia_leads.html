@@ -17,7 +17,7 @@
 
 <div class="row g-3 mb-3">
   {% for label, nilai, warna, link in [
-      ('Lead Aktif', stats.total, '#2b8a3e', '/nexstadia/leads'),
+      ('Perlu Review Anda / BD', stats.perlu_review, '#7048e8', '/nexstadia/leads?tab=' ~ stats.tab_review),
       ('Siap BD, belum dihubungi', stats.siap, '#1971c2', '/nexstadia/leads?tab=siap'),
       ('Siap BD, belum dibagi', stats.siap_tanpa_bd, '#e03131', '/nexstadia/leads?tab=siap&bd=' ~ bd_kosong),
       ('Follow-up Hari Ini', stats.follow_up_hari_ini, '#fd7e14', '/nexstadia/leads?tab=fu&urut=follow_up')] %}
@@ -182,12 +182,27 @@
 {{ aim.progres() }}
 
 {% include "_tab_leads.html" %}
+{% if tab_aktif == stats.tab_review %}
+<div class="alert alert-light border small py-2 mb-2"><i class="bi bi-clipboard-check text-primary me-1"></i>
+  {% if tab_aktif == 'ai_setujui' %}Lead di sini sudah dinilai <strong>valid oleh AI</strong>.{% else %}Validasi AI sedang tidak aktif, jadi lead di sini belum ditinjau AI.{% endif %}
+  Buka Google Maps, website, atau Instagram-nya, lalu tekan <strong>Setujui</strong> atau <strong>Tolak</strong>.
+  Tombol pesan baru aktif setelah disetujui.</div>
+{% elif tab_aktif == 'siap' and not stats.siap %}
+<div class="alert alert-light border small py-2 mb-2"><i class="bi bi-info-circle me-1"></i>
+  Lead masuk ke sini setelah lolos AI <strong>dan</strong> disetujui.
+  {% if stats.perlu_review %}Ada <a href="/nexstadia/leads?tab={{ stats.tab_review }}">{{ stats.perlu_review }} lead menunggu review</a>.
+  {% else %}Jalankan <strong>Validasi &amp; Bersihkan (AI)</strong> dulu supaya ada yang bisa direview.{% endif %}</div>
+{% endif %}
 <div class="card">
   <div class="card-header bg-white d-flex flex-wrap gap-2 justify-content-between align-items-center">
     <span><strong>{{ total }}</strong> lead aktif cocok{% if f.run %} (dari satu run){% endif %}
       · <span id="jmlPilih">0</span> dipilih</span>
     <div class="d-flex flex-wrap gap-2">
-      <button class="btn btn-success btn-sm" onclick="FormLead.tambah()">
+      <button class="btn btn-success btn-sm" data-review-massal="Disetujui" disabled>
+        <i class="bi bi-check2-circle me-1"></i>Setujui terpilih</button>
+      <button class="btn btn-outline-secondary btn-sm" data-review-massal="Ditolak" disabled>
+        <i class="bi bi-x-circle me-1"></i>Tolak terpilih</button>
+      <button class="btn btn-outline-success btn-sm" onclick="FormLead.tambah()">
         <i class="bi bi-plus-lg me-1"></i>Tambah lead manual
       </button>
       <button class="btn btn-outline-success btn-sm" onclick="bukaExport()">
@@ -276,6 +291,21 @@
             {% if l.alasan_pitch %}
             <small class="text-muted d-block text-truncate" style="max-width:280px;font-size:.68rem" title="{{ l.alasan_pitch }}">{{ l.alasan_pitch }}</small>
             {% endif %}
+            <div class="mt-1">
+              {% if l.status_review == 'Ditolak' %}
+              <span class="badge bg-danger-subtle text-danger-emphasis" title="{{ l.catatan_review or '' }}">Ditolak{% if l.direview_oleh %} · {{ l.direview_oleh }}{% endif %}</span>
+              <button class="btn btn-link btn-sm p-0 ms-1 btn-review" data-status="Belum direview" style="font-size:.72rem">Kembalikan ke review</button>
+              {% if l.catatan_review %}<small class="d-block text-muted">{{ l.catatan_review }}</small>{% endif %}
+              {% elif l.disetujui %}
+              <span class="badge bg-success-subtle text-success-emphasis" title="{{ l.tanggal_review or 'Lead diinput manual' }}">Disetujui{% if l.direview_oleh %} · {{ l.direview_oleh }}{% elif not l.status_review %} · input manual{% endif %}</span>
+              <button class="btn btn-link btn-sm p-0 ms-1 text-secondary btn-review" data-status="Ditolak" style="font-size:.72rem">Tolak</button>
+              {% else %}
+              <div class="btn-group btn-group-sm">
+                <button class="btn btn-success btn-review" data-status="Disetujui" title="Sudah diperiksa: boleh dihubungi"><i class="bi bi-check-lg"></i> Setujui</button>
+                <button class="btn btn-outline-secondary btn-review" data-status="Ditolak" title="Tidak cocok: jangan dihubungi"><i class="bi bi-x-lg"></i> Tolak</button>
+              </div>
+              {% endif %}
+            </div>
             {% if not l.siap_bd and l.alasan_belum_siap %}
             <small class="d-block text-danger text-truncate" style="max-width:280px;font-size:.66rem" title="{{ l.alasan_belum_siap }}">
               <i class="bi bi-shield-exclamation"></i> Ditahan: {{ l.alasan_belum_siap }}</small>
@@ -283,7 +313,7 @@
           </td>
           <td style="font-size:.8rem">
             {% if l.nomor_wa %}
-            <div class="text-nowrap"><a href="{{ l.whatsapp_link }}" target="_blank" class="text-success text-decoration-none">
+            <div class="text-nowrap"><a href="{{ l.whatsapp_link }}" target="_blank" rel="noopener" class="text-success text-decoration-none wa-langsung">
               <i class="bi bi-whatsapp"></i> {{ l.nomor_wa }}</a>
               <i class="bi bi-clipboard text-muted salin" role="button" data-teks="{{ l.nomor_wa }}" title="Salin"></i></div>
             {% endif %}
@@ -296,7 +326,13 @@
             {% endfor %}
             {% if l.email_semua|length > 2 %}<small class="text-muted" title="{{ l.email_semua[2:]|join(', ') }}">+{{ l.email_semua|length - 2 }} email lain</small>{% endif %}
             {% if l.whatsapp_lain %}<small class="text-muted d-block" title="Nomor WA lain dari website">WA lain: {{ l.whatsapp_lain }}</small>{% endif %}
+            {% if l.nomor_wa %}
+            <label class="d-block small text-muted" title="Centang hanya bila pemilik venue sudah mengizinkan dihubungi lewat WhatsApp">
+              <input type="checkbox" class="form-check-input izin-wa" {% if l.izin_wa %}checked{% endif %}>
+              Izin WA <span class="izin-info" style="font-size:.68rem">{{ l.izin_wa or '' }}</span></label>
+            {% endif %}
             {% if l.nama_pic %}<small class="d-block"><i class="bi bi-person"></i> {{ l.nama_pic }}</small>{% endif %}
+            {% if l.linkedin_pic %}<small class="d-block"><a href="{{ l.linkedin_pic }}" target="_blank" rel="noopener"><i class="bi bi-linkedin"></i> LinkedIn PIC</a></small>{% endif %}
           </td>
           <td class="text-nowrap fs-6">
             {% for kol, ikon, judul in [('website_utama','bi-globe','Website'),('instagram','bi-instagram','Instagram'),
@@ -329,10 +365,14 @@
             {{ aim.hasil_kontak(l) }}
           </td>
           <td class="text-nowrap">
-            <button class="btn btn-outline-success btn-sm mb-1 btn-pesan" data-tab="wa" title="Pesan WhatsApp siap kirim">
-              <i class="bi bi-whatsapp"></i> WA</button>
-            <button class="btn btn-outline-primary btn-sm mb-1 btn-pesan" data-tab="pembuka" title="Template email & follow-up">
+            <span {% if l.tahan_kontak %}title="{{ l.tahan_kontak }}"{% endif %}>
+            <button class="btn btn-outline-primary btn-sm mb-1 btn-linkedin" title="Cari PIC & draf undangan LinkedIn" {% if l.tahan_kontak %}disabled{% endif %}>
+              <i class="bi bi-linkedin"></i></button>
+            <button class="btn btn-outline-primary btn-sm mb-1 btn-pesan" data-tab="pembuka" title="Draf email & follow-up" {% if l.tahan_kontak %}disabled{% endif %}>
               <i class="bi bi-envelope-paper"></i></button>
+            <button class="btn btn-outline-success btn-sm mb-1 btn-pesan" data-tab="wa" title="Draf WhatsApp (setelah ada izin)" {% if l.tahan_kontak %}disabled{% endif %}>
+              <i class="bi bi-whatsapp"></i></button>
+            </span>
             {% if l.source_url and l.source_url.startswith('http') %}
             <a href="{{ l.source_url }}" target="_blank" rel="noopener" class="btn btn-outline-secondary btn-sm mb-1" title="Buka di Google Maps">
               <i class="bi bi-geo-alt"></i></a>
@@ -363,6 +403,51 @@
       Berikutnya <i class="bi bi-chevron-right"></i></a>
   </div>
   {% endif %}
+</div>
+
+<!-- LinkedIn: cari PIC & draf pesan. Aplikasi tidak membuka/mengirim apa pun sendiri. -->
+<div class="modal fade" id="linkedinModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="bi bi-linkedin text-primary me-2"></i><span id="liJudul"></span></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="fw-semibold mb-1">1. Cari pemilik atau manajernya</div>
+        <div class="d-flex flex-wrap gap-2 mb-2">
+          <a id="liCari" class="btn btn-outline-primary btn-sm" target="_blank" rel="noopener"><i class="bi bi-search me-1"></i>Cari di LinkedIn</a>
+          <a id="liGoogle" class="btn btn-outline-secondary btn-sm" target="_blank" rel="noopener"><i class="bi bi-google me-1"></i>Cari lewat Google</a>
+        </div>
+        <div class="row g-2 mb-3">
+          <div class="col-md-4"><label class="form-label mb-1" for="liNama">Nama PIC</label>
+            <input class="form-control form-control-sm" id="liNama" placeholder="mis. Bapak Andi"></div>
+          <div class="col-md-6"><label class="form-label mb-1" for="liUrl">Profil LinkedIn</label>
+            <input class="form-control form-control-sm" id="liUrl" placeholder="https://www.linkedin.com/in/..."></div>
+          <div class="col-md-2 d-flex align-items-end"><button class="btn btn-primary btn-sm w-100" id="liSimpan">Simpan</button></div>
+        </div>
+        {% for k, judul, baris in [('undangan', '2. Catatan undangan', 3), ('pesan', '3. Pesan setelah undangan diterima', 7)] %}
+        <div class="mb-3">
+          <label class="form-label mb-1 fw-semibold d-flex justify-content-between align-items-center" for="li_{{ k }}">
+            <span>{{ judul }} <small class="fw-normal li-hitung" data-k="{{ k }}"></small></span>
+            <button type="button" class="btn btn-outline-primary btn-sm li-salin" data-k="{{ k }}"><i class="bi bi-clipboard me-1"></i>Salin</button>
+          </label>
+          <textarea class="form-control form-control-sm li-isi" id="li_{{ k }}" data-k="{{ k }}" rows="{{ baris }}"></textarea>
+          <div class="text-danger small li-periksa" data-k="{{ k }}"></div>
+        </div>
+        {% endfor %}
+        <div class="form-text">Sebelum menyalin, ubah satu kalimat memakai hal yang Anda lihat sendiri di profil atau venuenya.</div>
+        <div id="liGalat" class="text-danger small mt-2"></div>
+      </div>
+      <div class="modal-footer justify-content-between">
+        <span id="liStatus" class="small text-muted"></span>
+        <div class="d-flex gap-2">
+          <button class="btn btn-outline-success btn-sm li-tandai" data-status="Follow-up 1">Tandai pesan terkirim</button>
+          <button class="btn btn-success btn-sm li-tandai" data-status="Undangan LinkedIn Terkirim">Tandai undangan terkirim</button>
+        </div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <!-- Konfirmasi hapus -->
@@ -456,7 +541,11 @@
         </div>
         <div class="small text-muted mb-2" id="ppPlaceholder"></div>
         <div class="row g-2">
-          <div class="col-md-6"><label class="form-label mb-1">WhatsApp pertama (venue)</label>
+          <div class="col-md-6"><label class="form-label mb-1">Undangan LinkedIn (maks. 200 karakter setelah terisi)</label>
+            <textarea class="form-control form-control-sm font-monospace pp" data-k="tpl_li_undangan" rows="6"></textarea></div>
+          <div class="col-md-6"><label class="form-label mb-1">Pesan LinkedIn setelah undangan diterima</label>
+            <textarea class="form-control form-control-sm font-monospace pp" data-k="tpl_li_pesan" rows="6"></textarea></div>
+          <div class="col-md-6"><label class="form-label mb-1">WhatsApp pertama (venue, setelah ada izin)</label>
             <textarea class="form-control form-control-sm font-monospace pp" data-k="tpl_wa" rows="8"></textarea></div>
           <div class="col-md-6"><label class="form-label mb-1">WhatsApp pertama (klub, EO, sponsor, kontraktor)</label>
             <textarea class="form-control form-control-sm font-monospace pp" data-k="tpl_wa_nonvenue" rows="8"></textarea></div>
@@ -526,6 +615,10 @@
           <div class="col-md-6">
             <label class="form-label mb-1" for="fl_nama_pic">Nama PIC / owner</label>
             <input class="form-control form-control-sm" id="fl_nama_pic" data-kolom="nama_pic">
+          </div>
+          <div class="col-12">
+            <label class="form-label mb-1" for="fl_linkedin_pic">LinkedIn PIC</label>
+            <input class="form-control form-control-sm" id="fl_linkedin_pic" data-kolom="linkedin_pic" placeholder="https://www.linkedin.com/in/...">
           </div>
           <div class="col-md-6">
             <label class="form-label mb-1" for="fl_email">Email</label>
@@ -619,6 +712,7 @@ document.querySelectorAll('.crm').forEach(el => el.addEventListener('change', as
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
       })).json();
     } else if (d.bentrok) { window.location.reload(); return; }
+    if (d.perlu_review) { alert(d.error); el.value = d.status; }
     el.classList.remove('border-warning');
     el.classList.add(d.ok ? 'border-success' : 'border-danger');
     if (d.ok) perbaruiBaris(tr.dataset.key, d);
@@ -644,15 +738,124 @@ function perbaruiBaris(key, d) {
 document.querySelectorAll('.salin').forEach(el => el.addEventListener('click', () => EmailPopup.salin(el.dataset.teks, null)
   .then(() => { el.classList.replace('bi-clipboard', 'bi-check2'); setTimeout(() => el.classList.replace('bi-check2', 'bi-clipboard'), 1200); })));
 
+// Lead milik BD lain: tanya dulu sebelum membuka pesan apa pun.
+function bolehBukaPesan(tr) {
+  return !(tr.dataset.bd && Saya.get() && tr.dataset.bd !== Saya.get())
+    || confirm(`Lead ini dipegang ${tr.dataset.bd}. Tetap buka pesan?`);
+}
+function izinWaAtauLanjut(tr) {
+  const c = tr.querySelector('.izin-wa');
+  return !c || c.checked || confirm('Izin WA untuk lead ini belum dicatat.\n\nSebaiknya minta izin lewat LinkedIn, email, atau telepon dulu. Tetap buka WhatsApp?');
+}
+
 document.querySelectorAll('.btn-pesan').forEach(b => b.addEventListener('click', () => {
   const tr = barisDari(b);
-  if (tr.dataset.bd && Saya.get() && tr.dataset.bd !== Saya.get()
-      && !confirm(`Lead ini dipegang ${tr.dataset.bd}. Tetap buka pesan?`)) return;
+  if (!bolehBukaPesan(tr)) return;
+  if (b.dataset.tab === 'wa' && !izinWaAtauLanjut(tr)) return;
   EmailPopup.buka(tr.dataset.key, perbaruiBaris,
                   { pesanUrl: '/nexstadia/pesan/', lampiran: false, tab: b.dataset.tab || null,
                     // paksa=1: popup dibuka setelah konfirmasi di atas.
                     statusUrl: '/nexstadia/status?paksa=1&saya=' + encodeURIComponent(Saya.get()) });
 }));
+
+document.querySelectorAll('.wa-langsung').forEach(a => a.addEventListener('click', e => {
+  const tr = barisDari(a);
+  const tahan = tr.querySelector('.btn-linkedin').disabled;
+  if (tahan) { e.preventDefault(); alert('Lead ini belum disetujui. Review dulu sebelum menghubungi.'); return; }
+  if (!izinWaAtauLanjut(tr)) e.preventDefault();
+}));
+
+async function kirimJson(url, body) {
+  try {
+    return await (await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                     body: JSON.stringify(body) })).json();
+  } catch (e) { return { ok: false, error: 'Tidak bisa menghubungi server.' }; }
+}
+
+// ─── Izin WA ────────────────────────────────────────────────────────────────
+document.querySelectorAll('.izin-wa').forEach(c => c.addEventListener('change', async () => {
+  const tr = barisDari(c);
+  const d = await kirimJson('/nexstadia/izin-wa', { place_key: tr.dataset.key, izin: c.checked, oleh: Saya.get() });
+  if (!d.ok) { c.checked = !c.checked; alert(d.error); return; }
+  tr.querySelector('.izin-info').textContent = d.izin_wa;
+}));
+
+// ─── Review manusia (setelah AI, sebelum dihubungi) ─────────────────────────
+async function kirimReview(keys, status) {
+  if (status !== 'Belum direview' && !Saya.get()) {
+    alert('Ketik nama Anda di kolom "Saya BD" dulu, supaya tercatat siapa yang mereview.');
+    document.getElementById('saya').focus(); return;
+  }
+  const body = { keys, status, oleh: Saya.get() };
+  if (status === 'Ditolak') {
+    const alasan = prompt(`Alasan menolak ${keys.length} lead (boleh dikosongkan):`, '');
+    if (alasan === null) return;
+    body.catatan = alasan;
+  } else if (status === 'Disetujui') {
+    if (keys.length > 1 && !confirm(`Setujui ${keys.length} lead untuk dihubungi? Pastikan semuanya sudah Anda periksa.`)) return;
+    body.catatan = '';
+  }
+  const d = await kirimJson('/nexstadia/review', body);
+  if (!d.ok) { alert(d.error); return; }
+  if (d.dilewati.length) {
+    alert(`${d.jumlah} lead disetujui. ${d.dilewati.length} dilewati karena belum lolos AI:\n`
+          + d.dilewati.slice(0, 10).join('\n') + (d.dilewati.length > 10 ? '\n…' : ''));
+  }
+  if (d.jumlah) window.location.reload();
+}
+document.querySelectorAll('.btn-review').forEach(b => b.addEventListener('click',
+  () => kirimReview([barisDari(b).dataset.key], b.dataset.status)));
+document.querySelectorAll('[data-review-massal]').forEach(b => b.addEventListener('click',
+  () => kirimReview(kunciTerpilih(), b.dataset.reviewMassal)));
+
+// ─── LinkedIn: cari PIC & draf pesan ────────────────────────────────────────
+const LinkedIn = (() => {
+  const g = id => document.getElementById(id);
+  let modal = null, key = null, batas = {};
+  function hitung(k) {
+    const n = g('li_' + k).value.length;
+    const el = document.querySelector(`.li-hitung[data-k="${k}"]`);
+    el.textContent = `${n}/${batas[k]} karakter`;
+    el.className = 'fw-normal li-hitung ' + (n > batas[k] ? 'text-danger' : 'text-muted');
+  }
+  async function buka(k) {
+    let d;
+    try { d = await (await fetch('/nexstadia/linkedin/' + encodeURIComponent(k))).json(); }
+    catch (e) { d = { ok: false, error: 'Tidak bisa menghubungi server.' }; }
+    if (!d.ok) { alert(d.error); return; }
+    key = k; batas = d.batas;
+    g('liJudul').textContent = d.nama;
+    g('liCari').href = d.cari.linkedin; g('liGoogle').href = d.cari.google;
+    g('liNama').value = d.nama_pic; g('liUrl').value = d.linkedin_pic;
+    g('liGalat').textContent = ''; g('liStatus').textContent = 'Status: ' + d.status;
+    for (const b of ['undangan', 'pesan']) {
+      g('li_' + b).value = d[b].isi;
+      document.querySelector(`.li-periksa[data-k="${b}"]`).textContent = d[b].periksa.length ? 'Periksa: ' + d[b].periksa.join('; ') : '';
+      hitung(b);
+    }
+    modal = modal || new bootstrap.Modal(g('linkedinModal'));
+    modal.show();
+  }
+  document.querySelectorAll('.li-isi').forEach(t => t.addEventListener('input', () => hitung(t.dataset.k)));
+  document.querySelectorAll('.li-salin').forEach(b => b.addEventListener('click', () => EmailPopup.salin(g('li_' + b.dataset.k).value, b)));
+  g('liSimpan').addEventListener('click', async () => {
+    const d = await kirimJson('/nexstadia/linkedin', { place_key: key, nama_pic: g('liNama').value, linkedin_pic: g('liUrl').value });
+    if (!d.ok) { g('liGalat').textContent = d.error; return; }
+    await buka(key);   // sapaan di draf ikut nama PIC yang baru
+    g('liStatus').textContent = 'PIC tersimpan.';
+  });
+  document.querySelectorAll('.li-tandai').forEach(b => b.addEventListener('click', async () => {
+    const d = await kirimJson('/nexstadia/status?paksa=1', { place_key: key, status: b.dataset.status, saya: Saya.get() });
+    if (!d.ok) { g('liGalat').textContent = d.error; return; }
+    perbaruiBaris(key, d);
+    g('liStatus').textContent = `Status: ${d.status}` + (d.tanggal_follow_up ? ` · follow-up ${d.tanggal_follow_up}` : '');
+  }));
+  document.querySelectorAll('.btn-linkedin').forEach(b => b.addEventListener('click', () => {
+    const tr = barisDari(b);
+    if (bolehBukaPesan(tr)) buka(tr.dataset.key);
+  }));
+  return { buka };
+})();
 
 function tambahPilihanBd(nama) {
   const dl = document.getElementById('daftarBd');
@@ -731,7 +934,7 @@ function kunciTerpilih() {
 function hitungPilih() {
   const n = kunciTerpilih().length;
   document.getElementById('jmlPilih').textContent = n;
-  document.querySelectorAll('[data-pin-massal]').forEach(b => b.disabled = !n);
+  document.querySelectorAll('[data-pin-massal], [data-review-massal]').forEach(b => b.disabled = !n);
   document.getElementById('btnKlaim').disabled = !n;
   document.getElementById('btnLepas').disabled = !n;
   const bh = document.getElementById('btnHapusPilih');

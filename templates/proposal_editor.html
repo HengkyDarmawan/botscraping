@@ -1,0 +1,130 @@
+{% extends "base.html" %}
+{% block title %}Proposal AI | LeadScraper Pro{% endblock %}
+{% block page_title %}<span style="color:#006FFF">NXTG</span> · Proposal AI{% endblock %}
+
+{% block content %}
+<style>
+  .pa-chat { position: sticky; top: 16px; height: calc(100vh - 165px); min-height: 480px; display: flex; flex-direction: column; }
+  .pa-pesan { flex: 1; overflow-y: auto; padding: 14px; }
+  .pa-gelembung { border-radius: 10px; padding: 9px 12px; margin-bottom: 10px; font-size: .88rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .pa-klien { background: #fff7e0; margin-right: 28px; }
+  .pa-tim { background: #e3efff; margin-left: 28px; }
+  .pa-ai { background: #f1f3f6; }
+  .pa-dari { font-size: .72rem; font-weight: 600; color: #556070; margin-bottom: 2px; }
+  .pa-tulis { border-top: 1px solid #e3e6ef; padding: 12px; }
+  .pa-bagian { margin-bottom: 14px; }
+  .pa-bagian textarea { field-sizing: content; min-height: 62px; }
+  .pa-gambar img { height: 52px; border-radius: 6px; margin-right: 6px; }
+  .pa-item { border: 1px solid #e3e6ef; border-radius: 8px; padding: 10px; margin-bottom: 8px; }
+  .pa-item.usul { border-color: #e0a100; background: #fffaf0; }
+  @media (max-width: 1199px) { .pa-chat { position: static; height: 560px; } }
+</style>
+
+<div class="d-flex flex-wrap gap-2 align-items-center mb-3">
+  <a href="/nxtg/proposal" class="btn btn-sm btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Semua proposal</a>
+  <span class="small text-muted" id="nomor"></span>
+  <span class="small ms-auto" id="simpanStatus" role="status"></span>
+  <label class="small text-muted" for="status">Status</label>
+  <select class="form-select form-select-sm" id="status" style="width:auto">
+    {% for k, v in pilihan_status.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}
+  </select>
+</div>
+
+<div class="row g-3">
+  <div class="col-xl-5">
+    <div class="card pa-chat">
+      <div class="card-header bg-white d-flex flex-wrap align-items-center gap-2">
+        <span class="flex-grow-1">Chat dengan AI</span>
+        <select class="form-select form-select-sm" id="templat" style="width:auto;max-width:220px" aria-label="Template">
+          <option value="">Template: pilih otomatis</option>
+          {% for k, t in templat.items() %}<option value="{{ k }}">{{ t.nama }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="pa-pesan" id="pesan"></div>
+      <div class="pa-tulis">
+        <div class="btn-group btn-group-sm mb-2" role="group" aria-label="Asal pesan">
+          <input type="radio" class="btn-check" name="dari" id="dariKlien" value="klien"><label class="btn btn-outline-warning text-dark" for="dariKlien">Tempelan dari klien</label>
+          <input type="radio" class="btn-check" name="dari" id="dariTim" value="tim"><label class="btn btn-outline-primary" for="dariTim">Arahan saya</label>
+        </div>
+        <textarea class="form-control" id="teks" rows="4" aria-label="Pesan"></textarea>
+        <div class="pa-gambar mt-2" id="gambar"></div>
+        <div class="text-danger small mt-1" id="galat" role="alert"></div>
+        <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+          <button class="btn btn-primary text-nowrap" id="kirim"><i class="bi bi-send me-1"></i>Kirim ke AI</button>
+          <button class="btn btn-outline-secondary text-nowrap" id="pilihGambar" title="Lampirkan tangkapan layar"><i class="bi bi-image me-1"></i>Gambar</button>
+          <input type="file" id="berkasGambar" accept="image/*" multiple hidden>
+          <span class="small text-muted ms-auto text-end">{{ model[setelan.ai_model][0] if setelan.ai_model in model else setelan.ai_model }}<br>Isi chat dikirim ke Helipod</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-xl-7" id="draf">
+    <div class="card pa-bagian"><div class="card-body">
+      <div class="d-flex flex-wrap align-items-end gap-3">
+        <div><div class="small text-muted">Total biaya</div><div class="fs-4 fw-bold" id="total"></div></div>
+        <div class="ms-auto d-flex flex-wrap gap-2 align-items-end">
+          <div><label class="form-label mb-1" for="diperiksa">Diperiksa oleh</label><input class="form-control form-control-sm" id="diperiksa" placeholder="Nama Anda atau BD"></div>
+          <button class="btn btn-success" id="buat"><i class="bi bi-file-earmark-check me-1"></i>Buat PDF &amp; Word</button>
+        </div>
+      </div>
+      {% if ttd_ada %}<div class="form-check mt-2"><input class="form-check-input" type="checkbox" id="ttd"><label class="form-check-label small" for="ttd">Bubuhkan tanda tangan digital {{ penanda }}</label></div>{% endif %}
+      <div class="small mt-2" id="hasil" role="status"></div>
+      <div class="mt-2" id="unduh"></div>
+      <hr>
+      <div class="fw-semibold mb-1">Pemeriksaan</div>
+      <div id="temuan"></div>
+      {% if not profil_ada %}<div class="small text-muted mt-2">Bagian "Tentang kami" belum tercetak karena profil NXTG masih kosong. Isi di <a href="/nxtg/proposal">Pengaturan proposal</a>.</div>{% endif %}
+    </div></div>
+
+    <div class="card pa-bagian" id="kartuBalasan"><div class="card-body">
+      <div class="d-flex align-items-center mb-2"><label class="fw-semibold flex-grow-1" for="pesan_klien">Balasan untuk klien</label>
+        <button class="btn btn-sm btn-outline-primary" id="salin"><i class="bi bi-clipboard me-1"></i>Salin</button></div>
+      <textarea class="form-control" id="pesan_klien" rows="3"></textarea>
+      <div class="form-text">Kirim sendiri ke klien, lalu tempel jawabannya di chat.</div>
+    </div></div>
+
+    <div class="card pa-bagian"><div class="card-body row g-2">
+      <div class="col-12"><label class="form-label" for="f_judul">Judul proposal</label><input class="form-control" id="f_judul" data-k="judul"></div>
+      {% for k, label, kol in [('nama', 'Nama klien atau perusahaan', 6), ('pic', 'Nama kontak', 3), ('jabatan', 'Jabatan', 3), ('alamat', 'Alamat', 8), ('kota', 'Kota', 4), ('telepon', 'Telepon / WhatsApp', 4), ('email', 'Email', 4)] %}
+      <div class="col-md-{{ kol }}"><label class="form-label" for="k_{{ k }}">{{ label }}</label><input class="form-control form-control-sm" id="k_{{ k }}" data-klien="{{ k }}"></div>
+      {% endfor %}
+      <div class="col-md-4"><label class="form-label" for="f_domain">Domain</label><input class="form-control form-control-sm" id="f_domain" data-k="domain"></div>
+    </div></div>
+
+    <div class="card pa-bagian"><div class="card-body">
+      <label class="form-label" for="f_ringkasan">Ringkasan</label><textarea class="form-control mb-3" id="f_ringkasan" data-k="ringkasan"></textarea>
+      <label class="form-label" for="f_konteks">Keadaan klien</label><textarea class="form-control mb-3" id="f_konteks" data-k="konteks"></textarea>
+      <label class="form-label" for="f_kebutuhan">Kebutuhan, satu per baris</label><textarea class="form-control mb-3" id="f_kebutuhan" data-daftar="kebutuhan"></textarea>
+      <label class="form-label" for="f_solusi">Solusi</label><textarea class="form-control mb-3" id="f_solusi" data-k="solusi"></textarea>
+      <label class="form-label" for="f_lingkup">Lingkup pekerjaan</label><textarea class="form-control" id="f_lingkup"></textarea>
+      <div class="form-text mb-3">Judul bagian tanpa tanda minus, isinya diawali tanda minus.</div>
+      <label class="form-label" for="f_tidak">Tidak termasuk, satu per baris</label><textarea class="form-control" id="f_tidak" data-daftar="tidak_termasuk"></textarea>
+    </div></div>
+
+    <div class="card pa-bagian"><div class="card-body">
+      <label class="form-label" for="f_tahapan">Tahapan: nama | hari kerja | hasil</label><textarea class="form-control mb-3" id="f_tahapan"></textarea>
+      <label class="form-label" for="f_dari">Yang diperlukan dari klien, satu per baris</label><textarea class="form-control" id="f_dari" data-daftar="dari_klien"></textarea>
+    </div></div>
+
+    <div class="card pa-bagian"><div class="card-body">
+      <div class="d-flex align-items-center mb-2"><span class="fw-semibold flex-grow-1">Rincian biaya</span><button class="btn btn-sm btn-outline-secondary" data-tambah="item"><i class="bi bi-plus-lg me-1"></i>Tambah item</button></div>
+      <div id="item"></div>
+      <div class="small text-muted mb-3" id="jadwal"></div>
+      <div class="d-flex align-items-center mb-2"><span class="fw-semibold flex-grow-1">Pilihan tambahan, di luar total</span><button class="btn btn-sm btn-outline-secondary" data-tambah="opsi"><i class="bi bi-plus-lg me-1"></i>Tambah pilihan</button></div>
+      <div id="opsi"></div>
+      <label class="form-label mt-2" for="f_catatan">Catatan di akhir proposal</label><textarea class="form-control" id="f_catatan" data-k="catatan"></textarea>
+    </div></div>
+  </div>
+</div>
+<datalist id="katalog">{% for p in katalog %}<option value="{{ p.nama }}">Rp {{ '{:,}'.format(p.harga).replace(',', '.') }}</option>{% endfor %}</datalist>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+  window.PROPOSAL = {{ keadaan|tojson }};
+  window.PROPOSAL_TERMIN = {{ termin|tojson }};
+  window.PROPOSAL_KATALOG = {{ katalog|tojson }};
+</script>
+<script src="/static/js/proposal.js"></script>
+{% endblock %}

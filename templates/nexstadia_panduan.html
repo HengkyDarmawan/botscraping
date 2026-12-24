@@ -5,8 +5,8 @@
 {% block content %}
 <div class="row g-3 mb-4">
   {% for label, nilai, warna, link in [
+      ('Perlu review', stats.perlu_review, '#7048e8', '/nexstadia/leads?tab=' ~ stats.tab_review),
       ('Antrean Siap BD', stats.siap, '#1971c2', '/nexstadia/leads?tab=siap'),
-      ('Siap, belum dibagi', stats.siap_tanpa_bd, '#e03131', '/nexstadia/leads?tab=siap&bd=__belum__'),
       ('Follow-up hari ini', stats.follow_up_hari_ini, '#fd7e14', '/nexstadia/leads?tab=fu&urut=follow_up'),
       ('Deal', stats.deal, '#2f9e44', '/nexstadia/leads?status=Deal')] %}
   <div class="col-6 col-lg-3">
@@ -33,14 +33,21 @@
           <li class="mb-2"><strong>Pilih nama Anda</strong> di bar "Saya BD" (halaman Leads). Pilihan disimpan di browser.</li>
           <li class="mb-2"><strong>Kerjakan follow-up dulu</strong>: tombol <em>Follow-up saya hari ini</em>. Lead yang sudah
             dihubungi paling mudah dikonversi.</li>
+          <li class="mb-2"><strong>Review lead yang lolos AI</strong> di tab
+            <a href="/nexstadia/leads?tab={{ stats.tab_review }}">Perlu Review</a>. Buka Google Maps, website, atau Instagram-nya,
+            lalu <em>Setujui</em> atau <em>Tolak</em>. Tombol pesan tidak aktif sebelum lead disetujui.</li>
           <li class="mb-2"><strong>Ambil lead baru</strong> dari <a href="/nexstadia/leads?tab=siap">Antrean Siap BD</a>.
             Centang, lalu <em>Klaim terpilih</em>, atau minta admin <em>Bagi rata ke tim</em>.
             Klaim secukupnya untuk hari ini (mis. 20-30), jangan menimbun.</li>
           <li class="mb-2"><strong>Baca kolom Peluang</strong> sebelum menghubungi: cara booking sekarang, pesaing, paket
-            disarankan, sinyal F&amp;B/turnamen. Pakai tabel di kanan untuk sudut pitch.</li>
-          <li class="mb-2"><strong>Kirim WA</strong> lewat tombol <em>WA</em>: pesan sudah terisi nama venue, masalah, dan fitur
-            yang relevan. Edit seperlunya supaya terasa personal, lalu <em>Tandai WA Terkirim</em>.
+            disarankan, sinyal F&amp;B/turnamen. Pakai tabel di kanan untuk sudut pitch. Cara booking adalah dugaan
+            sistem, jadi tanyakan, jangan dinyatakan.</li>
+          <li class="mb-2"><strong>Hubungi lewat LinkedIn atau email dulu.</strong> Tombol <i class="bi bi-linkedin"></i> membantu
+            mencari pemilik/manajer dan menyiapkan catatan undangan; tombol <i class="bi bi-envelope-paper"></i> menyiapkan email.
+            Ubah minimal satu kalimat dengan hal yang Anda lihat sendiri, kirim sendiri, lalu tekan <em>Tandai terkirim</em>.
             Jadwal follow-up H+{{ fu1 }} dan H+{{ fu2 }} terisi otomatis.</li>
+          <li class="mb-2"><strong>WhatsApp hanya setelah diizinkan.</strong> Setelah pemilik venue mengizinkan, centang <em>Izin WA</em>
+            di baris lead. Tanggal dan nama Anda ikut tercatat.</li>
           <li class="mb-2"><strong>Catat hasil</strong> di kolom status &amp; catatan (nama owner, jumlah lapangan, keberatan).
             Ada balasan → <em>Membalas</em>; janji demo → <em>Demo Dijadwalkan</em>; coba gratis → <em>Trial / Voucher</em>.</li>
           <li><strong>Tutup lead</strong> dengan jelas: <em>Deal</em>, <em>Tidak Tertarik</em>, atau <em>Jangan Hubungi</em>
@@ -52,10 +59,12 @@
     <div class="card mb-4">
       <div class="card-header bg-white fw-bold"><i class="bi bi-shield-check text-success me-2"></i>Apa arti "Siap BD"?</div>
       <div class="card-body small">
-        <p>Lead masuk antrean BD hanya bila lolos semua pemeriksaan ini (otomatis setelah setiap run scraping):</p>
+        <p>Lead masuk antrean BD hanya bila lolos semua pemeriksaan ini:</p>
         <ul class="ps-3 mb-2">
+          <li>Dinilai <strong>valid oleh AI</strong>, lalu <strong>disetujui</strong> oleh Anda atau BD lain.
+            Lead yang diinput manual tidak perlu melewati AI.</li>
           <li>Pemilik <strong>venue</strong> (bukan klub, EO, toko, atau kontraktor; itu dikelola terpisah sebagai mitra).</li>
-          <li>Ada <strong>WhatsApp seluler</strong> atau <strong>email yang domainnya hidup</strong> (dicek MX).</li>
+          <li>Ada <strong>WhatsApp seluler</strong>, <strong>email yang domainnya hidup</strong> (dicek MX), atau <strong>LinkedIn PIC</strong>.</li>
           <li>Venue <strong>buka</strong>, bukan fasilitas umum/sekolah, nama tidak generik, dan listing terbukti aktif
             (punya ulasan, Instagram, atau website).</li>
           <li><strong>Satu nomor WA = satu lead.</strong> Cabang/listing ganda dengan nomor sama ditahan; yang tersisa adalah
@@ -72,8 +81,13 @@
       <div class="card-header bg-danger text-white fw-bold"><i class="bi bi-exclamation-octagon me-2"></i>Aturan aman (wajib)</div>
       <div class="card-body small">
         <ul class="ps-3 mb-0">
-          <li class="mb-1"><strong>Jangan broadcast.</strong> Kirim satu per satu dan personal. Untuk nomor WA baru, batasi
-            ±30-40 chat pertama per hari per nomor supaya nomor tidak diblokir WhatsApp.</li>
+          <li class="mb-1"><strong>Jangan broadcast.</strong> Kirim satu per satu dan personal. Mulai dari maksimal 10 undangan
+            LinkedIn dan 20 email per hari per orang.</li>
+          <li class="mb-1"><strong>Jangan mengirim WA dingin.</strong> WhatsApp hanya untuk venue yang sudah memberi izin.</li>
+          <li class="mb-1"><strong>Jangan memakai bot atau ekstensi untuk LinkedIn.</strong> LinkedIn melarang otomatisasi tanpa izin
+            dan akun Anda bisa dibatasi.</li>
+          <li class="mb-1"><strong>Jangan mengklaim</strong> ada venue yang sudah memakai Nexstadia sebelum memang ada dan mengizinkan
+            namanya disebut.</li>
           <li class="mb-1"><strong>Jam kirim</strong> 09.00-16.00. Venue paling sibuk sore-malam; pesan di jam itu
             sering tenggelam.</li>
           <li class="mb-1"><strong>Maksimal 3 kontak</strong> per lead (pembuka, FU 1, FU 2). Tidak ada balasan → Tidak Tertarik.</li>
@@ -103,7 +117,7 @@
               <td>Sudah ingin otomatis, tinggal satu langkah: slot real-time + pembayaran otomatis.</td>
               <td>"Setelah form diisi, konfirmasi dan pembayarannya masih dicek manual?"</td></tr>
             <tr><td><span class="booking-badge booking-webtanpa">Website tanpa booking</span></td>
-              <td>Website sudah ada; tambahkan halaman booking ber-brand venue sendiri (paket Brand Mandiri: domain sendiri).</td>
+              <td>Website sudah ada; tambahkan halaman booking ber-brand venue sendiri (tanyakan admin soal domain sendiri).</td>
               <td>"Pengunjung website sekarang diarahkan ke mana untuk booking?"</td></tr>
             <tr><td><span class="booking-badge booking-pesaing">Pakai platform pesaing</span></td>
               <td>Jangan menjelekkan pesaing. Tekankan web booking ber-brand sendiri, <strong>data pelanggan tetap milik venue</strong>,
@@ -117,7 +131,7 @@
       </div>
       <div class="card-footer bg-white small text-muted">
         Sinyal tambahan: <strong>F&amp;B / Biliar</strong> → POS terpadu · <strong>Turnamen</strong> → bracket &amp; live score ·
-        <strong>Member</strong> → paket langganan · <strong>≥2 cabang</strong> → Brand Mandiri (s.d. 5 cabang) / Custom.
+        <strong>Member</strong> → paket langganan · <strong>≥3 cabang</strong> → Paket Custom.
       </div>
     </div>
 
@@ -131,7 +145,7 @@
           <dd>Tidak perlu langsung berhenti. Bedanya: halaman booking atas nama venue sendiri, data pelanggan milik venue,
             dan kasir + buku kas + turnamen di satu tempat. Tawarkan demo 15 menit untuk membandingkan.</dd>
           <dt>"Mahal / belum ada anggaran."</dt>
-          <dd>Lisensi tahunan (lihat paket di bawah); bandingkan dengan satu-dua slot kosong yang tidak terjual per minggu.
+          <dd>Tanyakan harga terbaru ke admin; bandingkan dengan satu-dua slot kosong yang tidak terjual per minggu.
             Bila admin memberi kode voucher subsidi, sebutkan.</dd>
           <dt>"Admin kami tidak terbiasa aplikasi."</dt>
           <dd>Satu layar kasir untuk sewa lapangan dan F&amp;B; tawarkan pendampingan saat mulai.</dd>
@@ -145,13 +159,14 @@
       <div class="card-header bg-white fw-bold"><i class="bi bi-box-seam text-success me-2"></i>Paket (cek ulang di situs sebelum menyebut harga)</div>
       <div class="card-body small">
         <ul class="ps-3 mb-2">
-          <li><strong>Mitra Komunitas</strong>: lisensi Rp1.000.000/tahun, 1 cabang, subdomain <code>{slug}.nexstadia.com</code>.</li>
-          <li><strong>Brand Mandiri &amp; Eksekutif</strong>: lisensi Rp2.000.000/tahun, s.d. 5 cabang, domain sendiri, analitik,
-            audit kasir, export data pelanggan. Ada biaya aktivasi &amp; domain terpisah.</li>
-          <li><strong>Paket Custom</strong>: grup multi-cabang, tema web custom, keuangan &amp; akuntansi, kontak khusus.</li>
+          <li><strong>Promo Nexstadia</strong>: 2 cabang, berisi booking online, QRIS/VA, kasir &amp; POS, turnamen, buku kas,
+            laporan, analitik, audit kasir, dan ekspor data pelanggan.</li>
+          <li><strong>Paket Custom</strong>: tema web khusus, keuangan &amp; akuntansi, PIC dari tim Nexstadia. Untuk grup banyak cabang.</li>
         </ul>
-        <div class="text-muted">Sumber: <a href="https://nexstadia.com/pricing" target="_blank" rel="noopener">nexstadia.com/pricing</a>
-          (dibaca 11 Nov 2026). Harga bisa berubah.</div>
+        <div class="alert alert-warning py-2 mb-2"><strong>Situs tidak menampilkan angka harga</strong> saat dicek 23 Des 2026.
+          Harga lama (Rp1.000.000 dan Rp2.000.000 per tahun, dibaca 11 Nov 2026) jangan disebut lagi sebelum dikonfirmasi admin.</div>
+        <div class="text-muted">Sumber: <a href="https://nexstadia.com/pricing" target="_blank" rel="noopener">nexstadia.com/pricing</a>.
+          Kolom "Paket disarankan" di Leads: 1-2 cabang = Promo Nexstadia, 3 cabang ke atas = Paket Custom.</div>
       </div>
     </div>
 
@@ -161,7 +176,7 @@
         <table class="table table-sm mb-0">
           <tbody>
             <tr><td class="text-nowrap">Belum Dihubungi</td><td>Belum ada kontak.</td></tr>
-            <tr><td class="text-nowrap">WA / Email Terkirim</td><td>Pesan pertama terkirim; follow-up H+{{ fu1 }} terjadwal otomatis; lead otomatis jadi milik Anda.</td></tr>
+            <tr><td class="text-nowrap">Undangan LinkedIn / Email / WA Terkirim</td><td>Pesan pertama terkirim; follow-up H+{{ fu1 }} terjadwal otomatis; lead otomatis jadi milik Anda.</td></tr>
             <tr><td class="text-nowrap">Follow-up 1 / 2</td><td>Pengingat kedua &amp; terakhir.</td></tr>
             <tr><td class="text-nowrap">Membalas</td><td>Ada respons; lanjutkan percakapan.</td></tr>
             <tr><td class="text-nowrap">Demo Dijadwalkan</td><td>Janji demo/video call/kunjungan. Isi tanggalnya di kolom follow-up.</td></tr>

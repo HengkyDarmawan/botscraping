@@ -5,15 +5,29 @@ Grup menu sidebar **NEXSTADIA**:
 | Halaman | URL | Isi |
 |---|---|---|
 | Scraper Venue | `/nexstadia` | Paket sweep siap pakai, atau pilih jenis venue × wilayah sendiri (104 kata kunci, 13 sektor) |
-| Antrean Siap BD | `/nexstadia/leads?tab=siap` | Hanya lead yang lolos saringan kualitas & belum dihubungi |
+| Antrean Siap BD | `/nexstadia/leads?tab=siap` | Hanya lead yang lolos AI, disetujui manusia, lolos saringan kualitas & belum dihubungi |
 | Semua Leads Venue | `/nexstadia/leads` | CRM lengkap: filter cabor, cara booking, pesaing, paket, kota, BD. Template WA/email, export |
 | Analitik & Kinerja BD | `/nexstadia/analitik` | Kinerja per BD, peluang per kota, peta kota × segmen, pesaing, corong, cakupan pencarian |
 | Panduan BD | `/nexstadia/panduan` | SOP harian, sudut pitch, jawaban keberatan, aturan aman, paket |
 
+## Alur: bot → AI → manusia → dihubungi
+
+1. Scraper mengumpulkan venue.
+2. Validasi AI menilai valid / ragu / tidak valid.
+3. Yang valid masuk tab **Perlu Review**. User atau BD menekan **Setujui** atau **Tolak** (nama & tanggal tercatat di
+   `direview_oleh`, `tanggal_review`). Lead yang belum lolos AI tidak bisa disetujui. Bila validasi AI dimatikan,
+   tab ini berisi semua lead yang belum direview. Lead manual dianggap sudah disetujui.
+4. Sebelum disetujui, tombol pesan tidak aktif dan status "terkirim" ditolak server (`nexstadia.alasan_tahan_kontak`).
+
+**LinkedIn**: tombol di baris lead membuka tautan pencarian PIC di tab baru, menyimpan `nama_pic` & `linkedin_pic`, dan
+menyiapkan draf undangan. Aplikasi tidak mengambil data LinkedIn dan tidak mengirim apa pun.
+**WhatsApp**: hanya setelah ada izin. Kolom `izin_wa` mencatat tanggal & pencatatnya; tanpa izin muncul peringatan.
+**Pemeriksa pesan** (`nexstadia.periksa_pesan`): panjang, bagian kosong, frasa promosi generik, dan klaim tanpa bukti.
+
 ## Lead "Siap BD" (aman & potensial)
 
 Saringan berjalan otomatis setelah setiap run (dan lewat tombol **Cek kualitas**). Lead masuk antrean BD bila:
-pemilik venue · ada WA seluler atau email ber-domain hidup (cek MX) · buka · bukan fasilitas umum / nama generik ·
+lolos AI · disetujui user/BD · pemilik venue · ada WA seluler, email ber-domain hidup (cek MX), atau LinkedIn PIC · buka · bukan fasilitas umum / nama generik ·
 listing terbukti aktif (ulasan / IG / website) · **satu nomor WA = satu lead** (cabang dengan nomor sama ditahan) ·
 skor ≥ ambang di Pengaturan (bawaan 50) · belum di Nexstadia · bukan Tidak Tertarik / Jangan Hubungi.
 Alasan lead ditahan tampil merah di daftar.
@@ -23,7 +37,7 @@ Alasan lead ditahan tampil merah di daftar.
 * Pengaturan → **Tim BD**: `Nama | 08xx | email` per baris. Pesan untuk lead milik BD otomatis memakai identitas BD itu.
 * Bar **Saya BD** di halaman Leads: lead saya, follow-up saya, klaim terpilih, lepas, **bagi rata ke tim**
   (lead siap yang belum punya BD dibagi per kota ke BD dengan beban paling ringan).
-* Pengaman: lead tanpa BD otomatis jadi milik BD yang pertama menandai "WA/Email Terkirim"; mengubah lead milik BD
+* Pengaman: lead tanpa BD otomatis jadi milik BD yang pertama menandai pesan terkirim; mengubah lead milik BD
   lain butuh konfirmasi; klaim tidak memindahkan lead milik BD lain.
 
 Datanya ada di `data/nexstadia.db` (terpisah dari leads.db & komponen.db, ikut backup harian).
@@ -42,8 +56,7 @@ Tier: Tinggi ≥ 70, Sedang ≥ 50, Rendah < 50. Bisnis tutup = 0. Venue yang su
 * **Pesaing terdeteksi** dari URL di Google Maps + semua link/iframe/script di website venue:
   AYO Indonesia, GoSport, Gelora, Courtside, Match Up, Book and Go, Rezerv, Playtomic, Reclub, majoo.
   Payment gateway (Midtrans, Xendit, ...) = venue punya booking sendiri.
-* **Paket disarankan**: ≥ 6 cabang → Custom; 2-5 cabang / punya website sendiri / ≥ 6 lapangan /
-  multi-cabor besar → Brand Mandiri & Eksekutif; lainnya → Mitra Komunitas.
+* **Paket disarankan** (sesuai nexstadia.com/pricing): 1-2 cabang → Promo Nexstadia; ≥ 3 cabang → Paket Custom.
 * **Sinyal venue** dari nama, kategori, jam buka, dan website: F&B, Turnamen, Member, Coaching,
   Mabar, 24 jam, plus perkiraan jumlah lapangan/meja.
 

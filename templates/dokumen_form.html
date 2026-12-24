@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}Buat Dokumen — LeadScraper Pro{% endblock %}
-{% block page_title %}Buat Dokumen{% endblock %}
+{% block title %}{% if menu == 'nxtg' %}NXTG · Buat Penawaran / Invoice{% else %}Buat Dokumen{% endif %} — LeadScraper Pro{% endblock %}
+{% block page_title %}{% if menu == 'nxtg' %}<span style="color:#006FFF">NXTG</span> · Penawaran &amp; Invoice Website / Hosting / Domain{% else %}Buat Dokumen{% endif %}{% endblock %}
 
 {% block content %}
 <style>
@@ -17,12 +17,23 @@
   /* Judul kelompok di bagian Opsional diberi jarak atas supaya kelompoknya
      terbaca terpisah tanpa perlu garis tambahan. */
   .kartu-form .isi h6 { letter-spacing: .03em; }
-  #tabelItem { table-layout: fixed; }
-  #tabelItem td { padding: .25rem; vertical-align: top; }
-  #tabelItem th { font-size: .78rem; font-weight: 600; vertical-align: bottom; }
-  #tabelItem input, #tabelItem textarea { font-size: .85rem; padding: .25rem .4rem; }
+  /* Rincian item: satu kartu per item. Dulu tabel 8 kolom berisi input kecil
+     yang berdesakan, dan cara harga tersembunyi di dropdown di atas harga. */
+  .item-kartu { border: 1px solid #e3e6ef; border-radius: .6rem; padding: .7rem .8rem;
+    background: #fff; transition: border-color .15s, box-shadow .15s; }
+  .item-kartu:focus-within { border-color: #86b7fe; box-shadow: 0 0 0 .2rem rgba(13,110,253,.10); }
+  .item-nomor { width: 1.7rem; height: 1.7rem; border-radius: 50%; background: #eef2ff;
+    color: #3b5bdb; font-weight: 600; font-size: .8rem; display: inline-flex;
+    align-items: center; justify-content: center; flex-shrink: 0; margin-top: .3rem; }
+  .item-isi { padding-left: 2.25rem; }
+  @media (max-width: 575.98px) { .item-isi { padding-left: 0; } }
   /* Deskripsi tumbuh mengikuti isinya supaya spesifikasi panjang tetap terbaca. */
-  #tabelItem textarea.f-deskripsi { min-height: 2.1rem; resize: vertical; }
+  .item-kartu textarea.f-deskripsi { min-height: 2.2rem; resize: vertical; font-weight: 600; }
+  .label-mini { display: block; font-size: .72rem; color: #6c757d; margin-bottom: .15rem; }
+  .item-jumlah { font-weight: 700; font-size: 1rem; line-height: 1.9rem; white-space: nowrap; }
+  .cara-harga .btn { font-size: .76rem; }
+  .btn-tambah-item { border: 1.5px dashed #b6c2d6; color: #3b5bdb; background: #f8faff; }
+  .btn-tambah-item:hover { border-color: #3b5bdb; background: #eef2ff; color: #3b5bdb; }
   #saranPelanggan { position: absolute; z-index: 30; width: 100%; max-height: 260px;
     overflow-y: auto; display: none; }
   #saranPelanggan button { text-align: left; }
@@ -32,6 +43,9 @@
   .rekap-baris.total { border-top: 2px solid #343a40; margin-top: .3rem;
     padding-top: .4rem; font-weight: 700; }
   .hasil-produk { max-height: 300px; overflow-y: auto; }
+  .kartu-paket { border: 1px dashed #c9d3e0; border-radius: .5rem; padding: .6rem; }
+  .kartu-paket.rekomendasi { border: 2px solid #0057CC; background: #f5f9ff; }
+  .kartu-paket input { font-size: .8rem; }
 </style>
 
 {% if kurang_pengaturan %}
@@ -41,13 +55,16 @@
     <strong>Pengaturan Dokumen belum lengkap.</strong>
     Dokumen belum bisa dibuat sebelum kolom ini diisi:
     <strong>{{ kurang_pengaturan|join(', ') }}</strong>.
-    <a href="/dokumen" class="alert-link">Buka Pengaturan Dokumen</a>.
+    <a href="{{ P }}/dokumen" class="alert-link">Buka Pengaturan Dokumen</a>.
   </div>
 </div>
 {% endif %}
 
 <form id="formDokumen" autocomplete="off">
 <input type="hidden" id="induk_id" value="{{ induk_id or '' }}">
+<input type="hidden" id="invoice_sebelumnya" value="{{ awal.invoice_sebelumnya or '' }}">
+<input type="hidden" id="perbarui_id" value="{{ perbarui.id if perbarui else '' }}"
+       data-nomor="{{ perbarui.nomor if perbarui else '' }}">
 <input type="hidden" id="place_key" value="{{ awal.place_key or '' }}">
 <input type="hidden" id="ruang" value="{{ awal.ruang or '' }}">
 
@@ -57,7 +74,7 @@
     <!-- ─── Yang wajib diisi ─────────────────────────────────────────────── -->
     <div class="kartu-form mb-3">
       <div class="kepala"><i class="bi bi-pencil-square"></i> Isian wajib
-        <span class="text-muted fw-normal small">— hanya ini yang perlu diisi</span>
+        <span class="text-muted fw-normal small">(hanya ini yang wajib diisi)</span>
       </div>
       <div class="isi">
         <div class="row g-3">
@@ -76,6 +93,11 @@
           <div class="col-md-3 kolom-jenis" data-untuk="jatuh_tempo">
             <label class="form-label">Jatuh tempo<span class="wajib">*</span></label>
             <input type="date" class="form-control" id="jatuh_tempo" value="{{ awal.jatuh_tempo or '' }}">
+            <div class="btn-group btn-group-sm mt-1 w-100" role="group" aria-label="Jatuh tempo cepat">
+              {% for h in (7, 14, 30) %}
+              <button type="button" class="btn btn-outline-secondary btn-tempo" data-hari="{{ h }}">+{{ h }} hari</button>
+              {% endfor %}
+            </div>
           </div>
 
           <div class="col-md-7 position-relative">
@@ -85,11 +107,36 @@
                    placeholder="Ketik nama, saran muncul dari database leads">
             <div id="saranPelanggan" class="list-group shadow-sm"></div>
           </div>
+          {% if menu == 'nxtg' %}
+          {# NXTG: perihal opsional — kosong = dirangkai otomatis dari layanan & domain
+             (dokumen_buat.perihal_otomatis), muat satu baris di kolom Hal. #}
+          <div class="col-md-5 khusus-layanan">
+            <label class="form-label">Perihal / Hal <span class="text-muted small">(opsional)</span></label>
+            <input type="text" class="form-control" id="perihal"
+                   value="{{ awal.perihal or '' }}" placeholder="Otomatis dari layanan & domain">
+            <div class="form-text" id="ketPerihal">Kosongkan = otomatis, muat satu baris.</div>
+          </div>
+          {% else %}
           <div class="col-md-5 kolom-jenis" data-untuk="perihal">
             <label class="form-label">Perihal / Hal<span class="wajib">*</span></label>
             <input type="text" class="form-control" id="perihal"
                    value="{{ awal.perihal or '' }}" placeholder="mis. Lisensi CRM &amp; HRIS">
           </div>
+          {% endif %}
+          {% if menu == 'nxtg' %}
+          {# Dokumen NXTG ditujukan ke badan usaha: alamat PT tujuan wajib dan
+             tampil di kartu utama, bukan terlipat di bagian Opsional. #}
+          <div class="col-md-8 kolom-jenis" data-untuk="pelanggan_alamat">
+            <label class="form-label">Alamat PT / instansi tujuan<span class="wajib">*</span></label>
+            <textarea class="form-control" id="pelanggan_alamat" rows="2"
+                      placeholder="Gedung / lantai, jalan, kelurahan, kecamatan. Tekan Enter untuk baris baru">{{ awal.pelanggan_alamat or '' }}</textarea>
+          </div>
+          <div class="col-md-4 kolom-jenis" data-untuk="pelanggan_alamat">
+            <label class="form-label">Kota</label>
+            <input type="text" class="form-control" id="pelanggan_kota" value="{{ awal.pelanggan_kota or '' }}"
+                   placeholder="Tidak dicetak ulang bila sudah ada di alamat">
+          </div>
+          {% endif %}
 
           <div class="col-md-12 kolom-jenis" data-untuk="alamat_kirim">
             <label class="form-label">Alamat pengiriman<span class="wajib">*</span></label>
@@ -119,36 +166,141 @@
       </div>
     </div>
 
+    {% if menu == 'nxtg' %}
+    <!-- ─── Layanan (menu NXTG) ──────────────────────────────────────────── -->
+    <div class="kartu-form mb-3 kolom-layanan" id="kartuLayanan">
+      <div class="kepala"><i class="bi bi-hdd-network"></i> Layanan
+        <span class="text-muted fw-normal small">(isi surat menyesuaikan pilihan di sini)</span>
+      </div>
+      <div class="isi">
+        <div class="row g-3">
+          <div class="col-md-5">
+            <label class="form-label">Transaksi<span class="wajib">*</span></label>
+            <div class="btn-group w-100" role="group">
+              <input type="radio" class="btn-check" name="transaksi" id="trBaru" value="baru"
+                     {% if awal.transaksi != 'perpanjangan' %}checked{% endif %}>
+              <label class="btn btn-outline-primary" for="trBaru">Pembelian Baru</label>
+              <input type="radio" class="btn-check" name="transaksi" id="trPanjang" value="perpanjangan"
+                     {% if awal.transaksi == 'perpanjangan' %}checked{% endif %}>
+              <label class="btn btn-outline-primary" for="trPanjang">Perpanjangan</label>
+            </div>
+          </div>
+          <div class="col-md-7">
+            <label class="form-label">Jenis layanan<span class="wajib">*</span></label>
+            <div class="d-flex flex-wrap gap-3 pt-1">
+              {% for kunci, label in layanan_pilihan.items() %}
+              <div class="form-check">
+                <input class="form-check-input f-layanan" type="checkbox" value="{{ kunci }}"
+                       id="lay_{{ kunci }}" {% if kunci in (awal.layanan or []) %}checked{% endif %}>
+                <label class="form-check-label small" for="lay_{{ kunci }}">{{ label }}</label>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+          <div class="col-md-5">
+            <label class="form-label">Nama domain</label>
+            <input type="text" class="form-control" id="domain" value="{{ awal.domain or '' }}"
+                   placeholder="mis. gemaap.co.id">
+          </div>
+          <div class="col-md-7 khusus-panjang">
+            <label class="form-label">Paket saat ini</label>
+            <input type="text" class="form-control" id="paket_lama" value="{{ awal.paket_lama or '' }}"
+                   placeholder="mis. Cloud Hosting Business 10 GB">
+          </div>
+          <div class="col-md-4 khusus-panjang">
+            <label class="form-label">Berakhir pada<span class="wajib">*</span></label>
+            <input type="date" class="form-control" id="layanan_berakhir" value="{{ awal.layanan_berakhir or '' }}">
+            <div class="form-text" id="sisaHari"></div>
+          </div>
+          <div class="col-md-4 khusus-panjang">
+            <label class="form-label">Aktif sejak</label>
+            <input type="date" class="form-control" id="layanan_aktif_sejak" value="{{ awal.layanan_aktif_sejak or '' }}">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label">Periode mulai</label>
+            <input type="date" class="form-control" id="layanan_mulai" value="{{ awal.layanan_mulai or '' }}">
+            <div class="form-text" id="ketPeriode">Kosongkan bila menunggu aktivasi.</div>
+          </div>
+          <div class="col-md-4 khusus-invoice">
+            <label class="form-label">Status pembayaran</label>
+            <select class="form-select" id="status_bayar">
+              <option value="belum" {% if awal.status_bayar != 'lunas' %}selected{% endif %}>Belum lunas</option>
+              <option value="lunas" {% if awal.status_bayar == 'lunas' %}selected{% endif %}>Lunas</option>
+            </select>
+          </div>
+
+          <!-- Termin dipilih per item di tabel rincian (kolom Jumlah). -->
+          <div class="col-md-5 khusus-invoice" id="kolomTahap">
+            <label class="form-label">Yang ditagih di invoice ini</label>
+            <select class="form-select" id="tahap_tagih" data-awal="{{ awal.tahap_tagih or 0 }}">
+              <option value="0">Seluruhnya</option>
+            </select>
+          </div>
+          <div class="col-md-8 align-self-end">
+            <div class="form-text mb-2">Termin pembayaran diatur <strong>per item</strong> di tabel rincian:
+              domain/hosting/maintenance otomatis 100% di muka, item lain 50:50. Bisa diganti per baris.</div>
+          </div>
+
+          <!-- Paket & spesifikasi (penawaran) -->
+          <div class="col-12 khusus-penawaran">
+            <div class="d-flex align-items-center gap-2 mb-2">
+              <span class="form-label mb-0">Spesifikasi paket</span>
+              <span class="text-muted small">(1 paket tampil sebagai tabel spesifikasi, 2 atau 3 paket sebagai tabel perbandingan)</span>
+              <button type="button" class="btn btn-sm btn-outline-primary ms-auto" id="btnTambahPaket">
+                <i class="bi bi-plus-lg me-1"></i>Tambah paket</button>
+            </div>
+            <div class="row g-2" id="daftarPaket"></div>
+          </div>
+          <div class="col-md-6 khusus-penawaran">
+            <label class="form-label">Termasuk <span class="text-muted small">(satu per baris)</span></label>
+            <textarea class="form-control form-control-sm" id="termasuk" rows="3">{{ (awal.termasuk or [])|join('\n') }}</textarea>
+          </div>
+          <div class="col-md-6 khusus-penawaran">
+            <label class="form-label">Tidak termasuk <span class="text-muted small">(satu per baris)</span></label>
+            <textarea class="form-control form-control-sm" id="tidak_termasuk" rows="3">{{ (awal.tidak_termasuk or [])|join('\n') }}</textarea>
+          </div>
+          <div class="col-12 khusus-penawaran">
+            <div class="form-text mt-0">Termasuk/Tidak termasuk terisi otomatis sesuai layanan yang dicentang,
+              sampai Anda mengubahnya sendiri.</div>
+          </div>
+
+          <!-- S&K yang akan dicetak (dari /dokumen/syarat — sumber yang sama dengan PDF) -->
+          <div class="col-12 khusus-penawaran">
+            <div class="d-flex flex-wrap align-items-center gap-2 mb-1">
+              <span class="form-label mb-0">Syarat & ketentuan yang dicetak</span>
+              <span class="badge text-bg-light border" id="hitungSyarat"></span>
+              <div class="ms-auto d-flex gap-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary py-0" id="btnSkSemua">Pilih semua</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary py-0" id="btnSkKosong">Kosongkan</button>
+              </div>
+            </div>
+            <div class="form-text mt-0 mb-1">Kategorinya otomatis sesuai layanan. Centang judul kategori untuk memilih
+              satu kategori sekaligus, atau pilih butirnya satu per satu.</div>
+            <div id="daftarSyarat" class="small border rounded p-2" style="max-height:420px;overflow-y:auto">
+              <span class="text-muted">Centang jenis layanan dulu.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    {% endif %}
+
     <!-- ─── Rincian item ─────────────────────────────────────────────────── -->
     <div class="kartu-form mb-3" id="kartuItem">
       <div class="kepala">
         <i class="bi bi-list-ul"></i> Rincian item<span class="wajib">*</span>
-        <div class="ms-auto d-flex gap-2">
+        <span class="text-muted fw-normal small" id="jumlahItem"></span>
+        <div class="ms-auto">
           <button type="button" class="btn btn-sm btn-outline-primary" id="btnCariProduk">
-            <i class="bi bi-box-seam me-1"></i>Ambil dari Katalog
-          </button>
-          <button type="button" class="btn btn-sm btn-outline-secondary" id="btnBarisBaru">
-            <i class="bi bi-plus-lg me-1"></i>Baris kosong
+            <i class="bi bi-box-seam me-1"></i>Ambil dari katalog
           </button>
         </div>
       </div>
-      <div class="isi p-2">
-        <table class="table table-sm mb-0" id="tabelItem">
-          <thead class="table-light">
-            <tr>
-              <th style="width:28px"></th>
-              <th style="min-width:200px">Deskripsi / Spesifikasi<span class="wajib">*</span></th>
-              <th style="width:68px">Qty<span class="wajib">*</span></th>
-              <th style="width:84px">Satuan</th>
-              <th style="width:118px" class="kolom-harga">Harga satuan<span class="wajib">*</span></th>
-              <th style="width:62px" class="kolom-harga">Disk %</th>
-              <th style="width:120px" class="kolom-barang d-none">Keterangan</th>
-              <th style="width:112px" class="text-end kolom-harga">Jumlah</th>
-              <th style="width:30px"></th>
-            </tr>
-          </thead>
-          <tbody></tbody>
-        </table>
+      <div class="isi">
+        <div id="daftarItem" class="d-flex flex-column gap-2"></div>
+        <button type="button" class="btn btn-tambah-item w-100 mt-2" id="btnBarisBaru">
+          <i class="bi bi-plus-lg me-1"></i>Tambah item
+        </button>
       </div>
     </div>
 
@@ -159,12 +311,13 @@
                 data-bs-toggle="collapse" data-bs-target="#bagianOpsional">
           <i class="bi bi-chevron-down me-1"></i>Opsional
         </button>
-        <span class="text-muted fw-normal small">— boleh dilewati semua</span>
+        <span class="text-muted fw-normal small">(boleh dilewati)</span>
       </div>
       <div class="collapse" id="bagianOpsional">
         <div class="isi">
           <div class="row g-3">
             <div class="col-12"><h6 class="text-muted mb-0 small text-uppercase">Pelanggan</h6></div>
+            {% if menu != 'nxtg' %}
             <div class="col-md-8">
               <label class="form-label">Alamat</label>
               <input type="text" class="form-control" id="pelanggan_alamat" value="{{ awal.pelanggan_alamat or '' }}">
@@ -173,6 +326,7 @@
               <label class="form-label">Kota</label>
               <input type="text" class="form-control" id="pelanggan_kota" value="{{ awal.pelanggan_kota or '' }}">
             </div>
+            {% endif %}
             <div class="col-md-4">
               <label class="form-label">PIC</label>
               <input type="text" class="form-control" id="pelanggan_pic" value="{{ awal.pelanggan_pic or '' }}"
@@ -205,7 +359,7 @@
               </select>
               {% if atur.status_pkp != 'pkp' %}
               <div class="form-text text-warning">
-                Status di Pengaturan masih non-PKP — PPN tidak akan dicetak.
+                Status di Pengaturan masih non-PKP, jadi PPN tidak akan dicetak.
               </div>
               {% endif %}
             </div>
@@ -224,10 +378,12 @@
             </div>
 
             <div class="col-12 mt-3"><h6 class="text-muted mb-0 small text-uppercase">Ketentuan</h6></div>
+            {% if menu != 'nxtg' %}
             <div class="col-md-6">
               <label class="form-label">Termin pembayaran</label>
               <input type="text" class="form-control" id="termin" value="{{ awal.termin or '' }}">
             </div>
+            {% endif %}
             <div class="col-md-3">
               <label class="form-label">Waktu pengerjaan</label>
               <input type="text" class="form-control" id="waktu_kerja" value="{{ awal.waktu_kerja or '' }}">
@@ -272,6 +428,10 @@
               <input type="text" class="form-control" id="invoice_nomor" value="{{ awal.invoice_nomor or '' }}">
             </div>
             <div class="col-md-3">
+              <label class="form-label">Tanggal invoice acuan</label>
+              <input type="date" class="form-control" id="invoice_tanggal" value="{{ awal.invoice_tanggal or '' }}">
+            </div>
+            <div class="col-md-3">
               <label class="form-label">Cara pembayaran</label>
               <input type="text" class="form-control" id="cara_bayar" value="{{ awal.cara_bayar or '' }}">
             </div>
@@ -302,6 +462,24 @@
         <div class="isi">
           <div id="isiRekap" class="text-muted small">Isi rincian item dulu.</div>
           <div id="terbilang" class="small fst-italic text-muted mt-2"></div>
+          <div id="isiJadwal" class="small mt-2"></div>
+        </div>
+      </div>
+      <div class="kartu-form mb-3">
+        <div class="isi py-2">
+          <div class="form-check mb-0">
+            <input class="form-check-input" type="checkbox" id="ttd_digital"
+                   {% if not ttd_ada %}disabled{% endif %}
+                   {% if ttd_ada and awal.ttd_digital %}checked{% endif %}>
+            <label class="form-check-label" for="ttd_digital">Bubuhkan tanda tangan digital</label>
+          </div>
+          {% if ttd_ada %}
+          <img src="{{ P }}/dokumen/ttd" alt="Tanda tangan" class="mt-1"
+               style="max-height:42px;max-width:160px">
+          {% else %}
+          <div class="form-text mt-0">Belum ada tanda tangan.
+            <a href="{{ P }}/dokumen#ttd">Buat di Pengaturan</a> (sekali saja).</div>
+          {% endif %}
         </div>
       </div>
       <div class="d-grid gap-2">
@@ -309,7 +487,18 @@
                 {% if kurang_pengaturan %}disabled{% endif %}>
           <i class="bi bi-file-earmark-pdf me-1"></i>Buat Dokumen (PDF + Word)
         </button>
-        <a href="/dokumen" class="btn btn-outline-secondary">Riwayat dokumen</a>
+        <div id="aksiLanjut" class="d-none">
+          <div class="d-flex gap-2">
+            <button type="button" class="btn btn-sm btn-outline-warning flex-fill" id="btnRevisi"
+                    title="Untuk dokumen yang sudah dikirim ke klien: nomor baru berakhiran -R">
+              <i class="bi bi-arrow-repeat me-1"></i>Simpan sebagai revisi</button>
+            <a href="{{ P }}/dokumen/baru" class="btn btn-sm btn-outline-secondary flex-fill" id="btnBaru">
+              <i class="bi bi-plus-lg me-1"></i>Buat dokumen baru</a>
+          </div>
+          <div class="form-text">"Perbarui" menimpa dokumen yang sama. Nomornya tetap,
+            tidak menambah dokumen baru.</div>
+        </div>
+        <a href="{{ P }}/dokumen" class="btn btn-outline-secondary">Riwayat dokumen</a>
       </div>
       <div id="pesanForm" class="mt-3"></div>
     </div>
@@ -348,7 +537,7 @@
         {% endif %}
         <div id="hasilProduk" class="list-group hasil-produk"></div>
         <div class="form-text mt-2">
-          Katalog kosong? <a href="/dokumen/produk">Tambah atau impor produk</a> dulu.
+          Katalog kosong? <a href="{{ P }}/dokumen/produk">Tambah atau impor produk</a> dulu.
         </div>
       </div>
     </div>
@@ -357,9 +546,19 @@
 {% endblock %}
 
 {% block extra_js %}
+<datalist id="pilihanSatuan">
+  <option value="tahun"><option value="bulan"><option value="unit"><option value="paket"><option value="halaman">
+</datalist>
 <script>
+  window.DOK_P = {{ P|tojson }};
   window.DOK_JENIS = {{ jenis|tojson }};
   window.DOK_AWAL_ITEM = {{ (awal.item or [])|tojson }};
+  window.DOK_AWAL_PAKET = {{ (awal.paket or [])|tojson }};
+  window.DOK_SPEK = {{ spek_pilihan|tojson }};
+  window.DOK_TERMIN = {{ termin_pilihan|tojson }};
+  window.DOK_SK_MATI = {{ (awal.sk_mati or [])|tojson }};
+  // Termasuk/Tidak termasuk dari dokumen lama = isian manual, jangan ditimpa otomatis.
+  window.DOK_CAKUPAN_MANUAL = {{ 'true' if (awal.termasuk or awal.tidak_termasuk) else 'false' }};
 </script>
 <script src="/static/js/dokumen.js"></script>
 {% endblock %}

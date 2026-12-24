@@ -13,6 +13,7 @@ modul ini TIDAK mengimpor app (lihat catatan di komponen_routes.py).
 import json
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from flask import Blueprint, jsonify, render_template, request, url_for
 
@@ -162,6 +163,8 @@ def leads():
         r["email_semua"] = kontak.email_semua(r)
         r["cabor_label"] = [nexstadia.LABEL_CABOR.get(c.strip(), c.strip())
                             for c in str(r.get("cabor") or "").split(",") if c.strip()]
+        r["tahan_kontak"] = nexstadia.alasan_tahan_kontak(r)
+        r["disetujui"] = nexstadia.sudah_disetujui(r)
         ai_routes.siapkan_baris(r)
     total_hal = max((total + per - 1) // per, 1)
     opsi_segmen = dn.nilai_unik("segmen")
@@ -181,7 +184,7 @@ def leads():
         "nexstadia_leads.html", leads=rows, total=total, halaman=hal,
         total_halaman=total_hal, f=f, urut=urut,
         args={k: v for k, v in request.args.items() if k != "hal"},
-        tabs=db.TAB_LEADS_NEXSTADIA, tab_aktif=f["tab"] or "semua", jumlah_tab=dn.hitung_tab(f),
+        tabs=dn.tab_leads(), tab_aktif=f["tab"] or "semua", jumlah_tab=dn.hitung_tab(f),
         tim_bd=dn.tim_bd(),
         opsi_bd=list(dict.fromkeys([b["nama"] for b in dn.tim_bd()] + dn.nilai_unik("bd"))),
         bd_kosong=dn.BD_KOSONG,
@@ -210,6 +213,12 @@ def status():
     lama = dn.get(d["place_key"])
     if not lama:
         return jsonify({"ok": False, "error": "Lead tidak ditemukan"}), 404
+    # Pengaman utama: lead harus disetujui user/BD sebelum ditandai dihubungi.
+    if d.get("status") in nexstadia.STATUS_KIRIM:
+        tahan = nexstadia.alasan_tahan_kontak(lama)
+        if tahan:
+            return jsonify({"ok": False, "perlu_review": True, "error": tahan,
+                            "status": lama.get("status_leads") or nexstadia.STATUS_BELUM}), 409
     paksa = bool(d.get("paksa")) or request.args.get("paksa") == "1"
     if saya and lama.get("bd") and lama["bd"] != saya and not paksa:
         return jsonify({"ok": False, "bentrok": lama["bd"],
@@ -227,6 +236,77 @@ def status():
                     "tanggal_follow_up": row.get("tanggal_follow_up") or "",
                     "tanggal_dihubungi": row.get("tanggal_dihubungi") or "",
                     "bd": row.get("bd") or ""})
+
+
+# ─── Review manusia, LinkedIn, izin WA ───────────────────────────────────────
+
+@bp.route("/nexstadia/review", methods=["POST"])
+def review():
+    d = request.json or {}
+    keys = d.get("keys") or ([d["place_key"]] if d.get("place_key") else [])
+    if not keys:
+        return jsonify({"ok": False, "error": "Pilih minimal satu lead."}), 400
+    oleh = str(d.get("oleh") or "").strip()
+    if not oleh and d.get("status") != nexstadia.REVIEW_BELUM:
+        return jsonify({"ok": False, "error": "Isi nama Anda di kolom \"Saya BD\" dulu, supaya "
+                                              "tercatat siapa yang mereview."}), 400
+    try:
+        hasil = dn.review(keys, d.get("status"), d.get("catatan"), oleh)
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    return jsonify({"ok": True, **hasil})
+
+
+def _tautan_cari(row):
+    """Tautan pencarian PIC. Hanya dibuka user di tab baru; aplikasi tidak mengambil isinya."""
+    nama = str(row.get("nama_sapaan") or row.get("nama_bisnis") or "").strip()
+    return {
+        "linkedin": "https://www.linkedin.com/search/results/people/?keywords=" + quote(nama),
+        "google": "https://www.google.com/search?q="
+                  + quote(f'site:linkedin.com "{nama}" (owner OR founder OR manager)'),
+    }
+
+
+@bp.route("/nexstadia/linkedin/<path:place_key>")
+def linkedin(place_key):
+    """Isi popup LinkedIn: tautan cari PIC, draf undangan, dan pesan setelah diterima."""
+    row = dn.get(place_key)
+    if not row:
+        return jsonify({"ok": False, "error": "Lead tidak ditemukan"}), 404
+    tahan = nexstadia.alasan_tahan_kontak(row)
+    if tahan:
+        return jsonify({"ok": False, "perlu_review": True, "error": tahan}), 409
+    bagian = nexstadia.isi_pesan(row, dn.pengaturan())
+    return jsonify({
+        "ok": True, "nama": row.get("nama_bisnis"), "cari": _tautan_cari(row),
+        "nama_pic": row.get("nama_pic") or "", "linkedin_pic": row.get("linkedin_pic") or "",
+        "undangan": bagian["li_undangan"], "pesan": bagian["li_pesan"],
+        "batas": {"undangan": nexstadia.BATAS_PESAN["li_undangan"],
+                  "pesan": nexstadia.BATAS_PESAN["li_pesan"]},
+        "status": row.get("status_leads") or nexstadia.STATUS_BELUM,
+    })
+
+
+@bp.route("/nexstadia/linkedin", methods=["POST"])
+def simpan_linkedin():
+    d = request.json or {}
+    if not d.get("place_key") or not dn.get(d["place_key"]):
+        return jsonify({"ok": False, "error": "Lead tidak ditemukan"}), 404
+    try:
+        row = dn.simpan_pic(d["place_key"], d.get("nama_pic"), d.get("linkedin_pic"))
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    return jsonify({"ok": True, "nama_pic": row.get("nama_pic") or "",
+                    "linkedin_pic": row.get("linkedin_pic") or ""})
+
+
+@bp.route("/nexstadia/izin-wa", methods=["POST"])
+def izin_wa():
+    d = request.json or {}
+    if not d.get("place_key") or not dn.get(d["place_key"]):
+        return jsonify({"ok": False, "error": "Lead tidak ditemukan"}), 404
+    return jsonify({"ok": True, "izin_wa": dn.set_izin_wa(d["place_key"], bool(d.get("izin")),
+                                                          d.get("oleh"))})
 
 
 @bp.route("/nexstadia/bd", methods=["POST"])
@@ -307,9 +387,13 @@ def _tolak_input(d, kecuali=None):
     if not str(d.get("nama_bisnis") or "").strip():
         return jsonify({"ok": False, "error": "Nama venue/bisnis wajib diisi."}), 400
     if not kecuali and not any(str(d.get(k) or "").strip()
-                               for k in ("telepon", "email", "email_lain", "instagram")):
-        return jsonify({"ok": False,
-                        "error": "Isi minimal satu kontak: WhatsApp, email, atau Instagram."}), 400
+                               for k in ("telepon", "email", "email_lain", "instagram",
+                                         "linkedin_pic")):
+        return jsonify({"ok": False, "error": "Isi minimal satu kontak: WhatsApp, email, "
+                                              "Instagram, atau LinkedIn PIC."}), 400
+    if str(d.get("linkedin_pic") or "").strip() and not dn.rapikan_linkedin(d["linkedin_pic"]):
+        return jsonify({"ok": False, "error": "LinkedIn PIC harus alamat profil, mis. "
+                                              "https://www.linkedin.com/in/nama"}), 400
     if not d.get("paksa"):
         peringatan = dn.cek_bentrok(d, kecuali=kecuali)
         if peringatan:
@@ -411,6 +495,9 @@ def pesan(place_key):
     row = dn.get(place_key)
     if not row:
         return jsonify({"ok": False, "error": "Lead tidak ditemukan"}), 404
+    tahan = nexstadia.alasan_tahan_kontak(row)
+    if tahan:
+        return jsonify({"ok": False, "perlu_review": True, "error": tahan}), 409
     return jsonify({
         "ok": True, "bagian": nexstadia.isi_pesan(row, dn.pengaturan()),
         "urutan": list(nexstadia.URUTAN_PESAN),
